@@ -1,12 +1,19 @@
 # ————— IMPORTS ————— #
-
-from Pretraining import data_path # use the same ones from Pretraining.py
+from pathlib import Path
 from tile_config import allNames, tile_sizes
 import copy
 # ————— END IMPORTS ————— #
 
 # ————— CONSTANTS ————— #
+# data 1
+data_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "Log Data"
+testNames = ['0215', '1206', '2114', '2005', '1204', '2101', '2001', '1200', '1002', '1203', '0103']
+# data 2
+# These are just gonna be added to the other path
+#data_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "Log Data 2"
+#testNames = ['3310'] # NOTE, THESE DONT HAVE THE FINAL SCORES ASSOCIATED WITH THEM
 
+scores_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "totalResults.csv"
 # ————— END CONSTANTS ————— #
 
 '''
@@ -104,10 +111,10 @@ def extract_levels(path = data_path):
 			if not design_mode and last_hit > 0 and "time = " in line:
 				if float(line.split("time = ")[-1]) > last_hit:
 					design_mode = True
-			if "Added" in line and " at " in line:
+			if ("Added" in line or "Remove" in line) and " at " in line:
 				if not design_mode:
 					continue
-				subline = line[6:]
+				subline = line[line.find(" ") + 1:]
 				at_start = subline.find(" at ")
 				name_of_addition = subline[:at_start]
 				addition_index = allNames.index(name_of_addition)
@@ -120,13 +127,13 @@ def extract_levels(path = data_path):
 				y = int(index_split[1])
 
 				if player_control:
-					if repeated: # The only time repetitions happen is when you're deleting a big block
+					if repeated or "Remove" in line: # The only time repetitions happen is when you're deleting a big block
 						# Deleting a big object by clicking a part that isn't its bottom left logs where you clicked
 						x, y = find_bottom_left(objects, x, y, addition_index)
 					if x in objects.keys() and y in objects[x].keys() and addition_index in objects[x][y]:
 						# If the object already exists, trying to add it again is actually removing it
 						remove_tile(x, y, addition_index)
-					else:
+					elif "Added" in line:
 						if not x in objects.keys():
 							objects[x] = {}
 						if not y in objects[x].keys():

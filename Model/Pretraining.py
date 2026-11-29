@@ -7,36 +7,20 @@ files which are in hidden folder.
 
 # ————— IMPORTS ————— #
 #region Imports
-import json
-import copy
 import random
 from pathlib import Path
-import socket, csv, time, struct
-from dataclasses import dataclass
+import csv
 import numpy as np
-import tensorflow as tf
 from tqdm.keras import TqdmCallback
-# Old version, we are updating to a new version
-#from tflearn import conv_2d, max_pool_2d, local_response_normalization, batch_normalization, fully_connected, regression, input_data, dropout, custom_layer, flatten, reshape, embedding,conv_2d_transpose
-# New imports, swapping to tensorflow keras
-from tensorflow.keras import layers, models, optimizers #NGL these are shown as errors despite working so.. I just ignore that
 # Personal File Imports
 from tile_config import allNames, actions
 from Server import server_build_model, MODEL_PATH
+from Extraction import extract_levels, data_path, testNames, scores_path
 #endregion
 # ————— END IMPORTS ————— #
 
 
 # ————— CONSTANTS ————— #
-# data 1
-data_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "Log Data"
-testNames = ['0215', '1206', '2114', '2005', '1204', '2101', '2001', '1200', '1002', '1203', '0103']
-# data 2
-# These are just gonna be added to the other path
-#data_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "Log Data 2"
-#testNames = ['3310'] # NOTE, THESE DONT HAVE THE FINAL SCORES ASSOCIATED WITH THEM
-
-scores_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "totalResults.csv"
 
 # ————— END CONSTANTS ————— #
 
@@ -64,6 +48,13 @@ def load_final_scores():
 
 	finalScores["2106-2b"] = -1
 	return finalScores
+def to_vectors(cells):
+	vectors = {}
+	for x in cells:
+		vectors[x] = {}
+		for y in cells[x]:
+			vectors[x][y] = [1 if i in cells[x][y] else 0 for i in range(len(allNames))]
+	return vectors
 def load_training_examples_by_player(finalScores):
 	'''
 	taken from yalini_test.py / test.py
@@ -71,125 +62,19 @@ def load_training_examples_by_player(finalScores):
 	gamma = 0.1
 	SARSAS = [] # lowkey im still trying to figure out what this word is
 	trainingExamplesByPlayer = {}
-	totalAdditions = 0
-	totalDeletions = 0
-	for file_name in data_path.glob('*/*.txt'):
-		content = []
-		additions = 0
-		deletions = 0
-		with open(file_name) as f:
-			content = f.readlines()
-		content = [x.strip() for x in content]
-		blocks = {}
-		currentPrevState = {}
-		aiActions = {}
+	levels = extract_levels()
+	for file_name in levels:
+		level = levels[file_name]
 		thisSequence = []
-		if len(content) > 0 and "Start" in content[0]:
-			playerControl = True
-			designMode = True
-			lastHit = 0
-
-			for line in content:
-				if not designMode and lastHit > 0:
-					# Check if still out of design mode
-					splits = line.split("time = ")
-					thisTime = float(splits[-1])
-					if thisTime > lastHit:
-						designMode = True
-
-				if "Added" in line and " at " in line:
-					subline = line[6:]
-					atStart = subline.find(" at ")
-					nameOfAddition = subline[:atStart]
-
-					subline = subline[atStart + 4:]
-					indexTimeSplit = subline.split(":  ")
-					indexString = indexTimeSplit[0]
-					indexSplit = indexString.split(", ")
-					trueTime = float(indexTimeSplit[1][7:])
-					x = int(indexSplit[0])
-					y = int(indexSplit[1])
-
-					if designMode:
-						if playerControl:
-							if x in blocks.keys() and y in blocks[x].keys() and blocks[x][y][allNames.index(nameOfAddition)] > 0:
-								# Player Removed
-								blocks[x][y][allNames.index(nameOfAddition)] = 0
-								if x in aiActions.keys() and y in aiActions[x].keys() and aiActions[x][y][
-									allNames.index(nameOfAddition)] > 0:
-									totalDeletions += 1
-							else:
-								# Player Added
-								if not x in blocks.keys():
-									blocks[x] = {}
-								if not y in blocks[x].keys():
-									blocks[x][y] = [0] * len(allNames)
-								blocks[x][y][allNames.index(nameOfAddition)] = 1
-						else:
-							if not x in blocks.keys() or not y in blocks[x].keys() or not blocks[x][y] == 1:
-								if not x in aiActions.keys():
-									aiActions[x] = {}
-								if not y in aiActions[x].keys():
-									aiActions[x][y] = [0] * len(allNames)
-								aiActions[x][y][allNames.index(nameOfAddition)] = 1
-								# Bot Added
-								if not x in blocks.keys():
-									blocks[x] = {}
-								if not y in blocks[x].keys():
-									blocks[x][y] = [0] * len(allNames)
-								totalAdditions += 1
-								blocks[x][y][allNames.index(nameOfAddition)] = 1
-
-
-				# STUDY TWO DATA ADDITION: We need to account for these actually have "removed" in their data
-				elif "Remove" in line and " at " in line:
-					subline = line[7:]
-					atStart = subline.find(" at ")
-					nameOfRemoval = subline[:atStart]
-
-					subline = subline[atStart + 4:]
-					indexTimeSplit = subline.split(":  ")
-					indexString = indexTimeSplit[0]
-					indexSplit = indexString.split(", ")
-					trueTime = float(indexTimeSplit[1][7:])
-					x = int(indexSplit[0])
-					y = int(indexSplit[1])
-
-					if designMode:
-						if playerControl:
-							if x in blocks.keys() and y in blocks[x].keys() and blocks[x][y][allNames.index(nameOfRemoval)] > 0:
-								# Player Removed
-								blocks[x][y][allNames.index(nameOfRemoval)] = 0
-								if x in aiActions.keys() and y in aiActions[x].keys() and aiActions[x][y][
-									allNames.index(nameOfRemoval)] > 0:
-									totalDeletions += 1
-				elif "Ended Turn" in line:
-					s1 = copy.deepcopy(currentPrevState)
-					a1 = dict(aiActions)
-					s2 = copy.deepcopy(blocks)
-					thisSequence.append([s1, a1, s2])
-
-					# totalInteractions+=1
-					playerControl = False
-					# freeze current prev state
-					currentPrevState = copy.deepcopy(blocks)
-					aiActions = {}  # erase prior AI actions
-				elif "Player Turn" in line:
-					playerControl = True
-				elif "Starting Run" in line:
-					designMode = False
-					lastHit = 0
-				elif "Grid Cleared" in line and not designMode:
-					splits = line.split("time = ")
-					lastHit = float(splits[-1])
-		if not len(aiActions.keys()) == 0:
-			# Final state
-			s1 = dict(currentPrevState)
-			a1 = dict(aiActions)
-			s2 = dict(blocks)
+		for turn in range(len(level["state"])):
+			if turn == len(level["state"]) - 1 and len(level["ai_actions"][turn]) == 0:
+				continue
+			s1 = to_vectors(level["state"][turn - 1]) if turn > 0 else {}
+			a1 = to_vectors(level["ai_actions"][turn])
+			s2 = to_vectors(level["state"][turn])
 			thisSequence.append([s1, a1, s2])
 
-		if not blocks.keys() == 0 and len(thisSequence) > 0:
+		if len(thisSequence) > 0:
 			# Determine training values
 			#splits = str(file_name).split("/")
 			#splits2 = splits[-1].split(".")
@@ -222,6 +107,7 @@ def load_training_examples_by_player(finalScores):
 				# Determine addition weights
 				for x in currSequence[1].keys():
 					for y in currSequence[1][x].keys():
+						after = currSequence[2].get(x, {}).get(y, [0] * len(allNames))
 						noAction = True
 						for z in range(0, len(actions) - 1):
 							# Found an action
@@ -231,7 +117,7 @@ def load_training_examples_by_player(finalScores):
 								if j == 0:
 									reward = thisScore
 								# Did player delete what the AI Added
-								if not currSequence[1][x][y][z] == currSequence[2][x][y][z]:
+								if not currSequence[1][x][y][z] == after[z]:
 									reward -= 0.1
 
 								value = reward
@@ -247,7 +133,7 @@ def load_training_examples_by_player(finalScores):
 							if j == 0:
 								reward = thisScore
 							# Did player change anything
-							if not currSequence[1][x][y] == currSequence[2][x][y]:
+							if not currSequence[1][x][y] == after:
 								reward -= 0.1
 							value = reward
 							if not j == 0:

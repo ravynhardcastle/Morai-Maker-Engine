@@ -73,7 +73,7 @@ actions = [
 	'Nothing'
 ]
 # Every tile size according to the old Unity stuff
-# Flag, Bridge, Plant and Lakitu are bigger in Unity than Godot which is why this matters
+# Flag, Bridge, Plant, the Koopas, and Lakitu are bigger in Unity than Godot which is why this matters
 tile_sizes = {
 	'Pipe': (2, 2),
 	'PipeBody': (2, 1),
@@ -94,6 +94,8 @@ tile_sizes = {
 	'Flag': (2, 11),
 	'Bridge': (1, 2),
 	'Lakitu': (1, 2),
+	'Koopa': (1, 2), 
+	'Koopa 2': (1, 2)
 }
 
 

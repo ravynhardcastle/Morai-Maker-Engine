@@ -1,24 +1,13 @@
 # ————— IMPORTS ————— #
 
-from Pretraining import data_path, scores_path, testNames # use the same ones from Pretraining.py
-from tile_config import allNames
-from Extraction import extract_levels
+from Extraction import extract_levels, testNames
 from Server import server_create_model, ServerConfig, ServerState, server_create_socket, server_send, init_server, attempt_server_receive, server_reply, map_length
-import json
-import csv, time, struct
-from dataclasses import dataclass
-import numpy as np
-from pathlib import Path
 import tensorflow as tf
 #tf.config.set_visible_devices([], 'GPU')
 for gpu in tf.config.list_physical_devices('GPU'):
 	tf.config.experimental.set_memory_growth(gpu, True) # Leave some memory for Godot
-# Old version, we are updating to a new version
-#from tflearn import conv_2d, max_pool_2d, local_response_normalization, batch_normalization, fully_connected, regression, input_data, dropout, custom_layer, flatten, reshape, embedding,conv_2d_transpose
-# New imports, swapping to tensorflow keras
-from tensorflow.keras import layers, models, optimizers #NGL these are shown as errors despite working so.. I just ignore that
 # Personal File Imports
-from tile_config import allNames, actions
+from tile_config import allNames
 # ————— END IMPORTS ————— #
 
 # ————— CONSTANTS ————— #
@@ -72,6 +61,7 @@ def main():
 
 	print("Evaluations start")
 	for level_name in levels:
+		#if level_name not in testNames: continue # Only evaluate the test set, enable this later
 		model.set_weights(initial_weights)
 		for variable in model.optimizer.variables:
 			variable.assign(tf.zeros_like(variable))
