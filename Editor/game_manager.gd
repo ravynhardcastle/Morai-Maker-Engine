@@ -36,6 +36,7 @@ func _ready() -> void:
 	print(server.get_connected_host())
 	print(server.get_connected_port())
 	server.set_no_delay(true)
+	server.big_endian = true
 	
 func _process(_delta: float) -> void:
 	server.poll()
@@ -51,7 +52,7 @@ func _process(_delta: float) -> void:
 	# —————————————————————————————————————————————————————————————————————
 	# ————— Division for where the Godot will be listening for data ————— #
 	# Ensure we are still connected to the server
-	if (not StreamPeerTCP.STATUS_CONNECTED): return
+	if (status != StreamPeerTCP.STATUS_CONNECTED): return
 	# attempt to recieve bytes from the server
 	if (not server.get_available_bytes()): return
 	# Get the lengto of the packet we recieved 
@@ -104,6 +105,11 @@ func _on_receive_suggestion(suggestion: Array) -> void:
 func send_state(objects_list: Array[Dictionary], occupied_fg_grid: Array[Array], occupied_bg_grid: Array[Array], selections_list: Array[Dictionary], camera_position: int) -> void: # info in tile_map.gd
 	print("Sending game state to python server for calculation")
 	# Importantly, we flip the y-axis when sending to python, since it's expecting 0, 0 to be bottom left
+
+	# If our status is messed up, save what we have rn into pending
+	if server.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+		pending = [objects_list, occupied_fg_grid, occupied_bg_grid, selections_list, camera_position]
+		return
 	
 	# We need to convert the Vector2i's to arrays or else they'll just send as strings
 	var objects: Array
@@ -131,18 +137,13 @@ func send_state(objects_list: Array[Dictionary], occupied_fg_grid: Array[Array],
 	# Yeah I know there is a better way to do this, but this is what im doing LOL
 	var data: Dictionary = {}
 	if (not bHasSentCache):
-		data = {"objects": objects, "fg": occupied_fg_grid, "bg": occupied_bg_grid, "selections": selections, "camera": camera_position, "cache": object_sizes}
+		data = {"objects": objects, "fg": occupied_fg_grid, "bg": occupied_bg_grid, "selections": selections, "camera": camera_position, "cache": object_sizes, "fg_objects": fg_objects}
 		bHasSentCache = true
 	else:
 		data = {"objects": objects, "fg": occupied_fg_grid, "bg": occupied_bg_grid, "selections": selections, "camera": camera_position}
 	# —————————————————————————————————————————————————————————————————————
 	var json: String = JSON.stringify(data)
 	var bytes: PackedByteArray = json.to_utf8_buffer()
-	
-	# If our status is messed up, save what we have rn into pending
-	if server.get_status() != StreamPeerTCP.STATUS_CONNECTED:
-		pending = [objects_list, occupied_fg_grid, occupied_bg_grid, camera_position]
-		return
 	
 	server.big_endian = true
 	server.put_u32(bytes.size())

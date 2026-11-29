@@ -33,14 +33,14 @@ Dictionary of x (int): Dictionary of...
 def main():
 	print(extract_levels())
 
-def extract_levels(path = data_path): 
+def extract_levels(path = data_path):
 	levels = {}
 	for file_name in path.glob('*/*.txt'):
 		levels[file_name] = {}
 		content = []
 		with open(file_name) as file:
 			content = file.readlines()
-		content = [x.strip() for x in content] 
+		content = [x.strip() for x in content]
 		objects: dict[int, dict[int, list[int]]] = {} # Always the most recent rep of level
 		player_actions: list[dict[int, dict[int, list[int]]]] = [{}] # What was added to the level by the player every turn
 		ai_actions: list[dict[int, dict[int, list[int]]]] = [{}]
@@ -53,16 +53,18 @@ def extract_levels(path = data_path):
 		if len(content)>0 and "Start" in content[0]:
 			player_control = True
 			prev_line = None
+			design_mode = True
+			last_hit = 0
 
 			def finalize_turn():
 				ai_accepteds[turn] = copy.deepcopy(ai_actions[turn])
-		
+
 				current_additions = 0
 				for x in ai_actions[turn].keys():
 					for y in ai_actions[turn][x]:
 						current_additions += len(ai_actions[turn][x][y])
 				additions.append(current_additions)
-		
+
 				current_removals = 0
 				for x in ai_removals[turn].keys():
 					for y in ai_removals[turn][x]:
@@ -70,23 +72,28 @@ def extract_levels(path = data_path):
 						for removal in ai_removals[turn][x][y]:
 							remove_entry(ai_accepteds, turn, x, y, removal)
 				removals.append(current_removals)
-			
+
 			for line in content:
 				if line == prev_line: continue # sometimes theres a bug with double clicks I think
 				prev_line = line
+				if not design_mode and last_hit > 0 and "time = " in line:
+					if float(line.split("time = ")[-1]) > last_hit:
+						design_mode = True
 				if "Added" in line and " at " in line:
+					if not design_mode:
+						continue
 					subline = line[6:]
 					at_start = subline.find(" at ")
 					name_of_addition = subline[:at_start]
 					addition_index = allNames.index(name_of_addition)
-					
+
 					subline = subline[at_start + 4:]
 					index_time_split = subline.split(":  ")
 					index_string = index_time_split[0]
 					index_split = index_string.split(", ")
 					x = int(index_split[0])
 					y = int(index_split[1])
-					
+
 					if player_control:
 						if x in objects.keys() and y in objects[x].keys() and addition_index in objects[x][y]:
 							# If the object already exists, trying to add it again is actually removing it
@@ -116,7 +123,7 @@ def extract_levels(path = data_path):
 							if not y in player_actions[turn][x].keys():
 								player_actions[turn][x][y] = []
 
-							
+
 							player_actions[turn][x][y].append(addition_index)
 
 							if x in ai_removals[turn].keys() and y in ai_removals[turn][x].keys() and addition_index in ai_removals[turn][x][y]:
@@ -128,7 +135,7 @@ def extract_levels(path = data_path):
 						if not y in objects[x].keys():
 							objects[x][y] = []
 						objects[x][y].append(addition_index)
-						
+
 						if not x in ai_actions[turn].keys():
 							ai_actions[turn][x] = {}
 						if not y in ai_actions[turn][x].keys():
@@ -137,23 +144,26 @@ def extract_levels(path = data_path):
 				elif "Ended Turn" in line:
 					player_control = False
 					state.append(copy.deepcopy(objects))
-					
+
 					finalize_turn()
-					
+
 					player_actions.append({})
 					ai_actions.append({})
 					ai_removals.append({})
 					ai_accepteds.append({})
 					turn += 1
 				elif "Starting Run" in line:
-					state.append(copy.deepcopy(objects))
-					finalize_turn()
+					design_mode = False
+					last_hit = 0
+				elif "Grid Cleared" in line and not design_mode:
+					last_hit = float(line.split("time = ")[-1])
 				elif "Player Turn" in line:
 					player_control = True
-				elif "Study End" in line:
-					state.append(copy.deepcopy(objects))
-				
-		
+
+			state.append(copy.deepcopy(objects))
+			if player_control:
+				finalize_turn()
+
 		levels[file_name] = {
 			"final_level": objects,
 			"state": state,
@@ -164,15 +174,15 @@ def extract_levels(path = data_path):
 			"ai_accepteds": ai_accepteds,
 			"ai_removals": ai_removals
 		}
-	
+
 	return levels
-	
+
 def remove_entry(curr_list: list[dict[int, dict[int, list[int]]]], turn: int, x: int, y: int, index: int):
 	curr_list[turn][x][y].remove(index)
 	if len(curr_list[turn][x][y]) == 0:
 		curr_list[turn][x].pop(y)
 	if len(curr_list[turn][x]) == 0:
 		curr_list[turn].pop(x)
-					
+
 if __name__ == "__main__":
 	main()

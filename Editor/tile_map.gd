@@ -238,6 +238,9 @@ func _on_camera_selection_sprite_draw() -> void:
 
 func _on_end_turn_button_pressed() -> void:
 	Game.send_state(objects_list, occupied_fg_grid, occupied_bg_grid, selections, round(camera.position.x / tile_size))
+	# Reset selection every turn, it gets saved into python regardless
+	selections = []
+	selecting_box.queue_redraw()
 
 func _on_selection_highlight_draw() -> void:
 	selection_highlight.draw_rect(select_rect, Color.WHITE, true)
@@ -250,8 +253,8 @@ func _on_selecting_box_draw() -> void:
 		selecting_box.draw_rect(current_selection.selection, Color(Color.GREEN if current_selection.positive else Color.RED, 0.5), true)
 		
 func _on_receive_suggestion(tile: StringName, coords: Vector2i):
-	place_object(tile, coords)
-	Game.last_suggestion.append({"name": tile, "coords": coords, "object_index": last_object_index})
+	if place_object(tile, coords):
+		Game.last_suggestion.append({"name": tile, "coords": coords, "object_index": last_object_index})
 
 func make_selection_rect(_selection_start: Vector2i, _selection_end: Vector2i) -> Rect2i:
 	var offset: Vector2i = Vector2i(tile_size if _selection_end.x < 0 else 0, tile_size if _selection_end.y < 0 else 0)
@@ -273,7 +276,8 @@ func place_object(tile: StringName, pos: Vector2i, fg = null, user: bool = false
 	for x in selected_size.x:
 		for y in selected_size.y:
 			fill_grid.append(Vector2i(pos.x + x, pos.y - y))
-			if occupied_grid[pos.x + x][pos.y - y] != -1:
+			if pos.x + x >= occupied_grid.size() or pos.y - y < 0 or occupied_grid[pos.x + x][pos.y - y] != -1:
+				# Can't place either out of bounds or on something that already exists
 				if user:
 					highlight_error()
 				else:
@@ -357,7 +361,7 @@ func generate_map() -> void:
 			# Since we always originate from the bottom left, we can always flood right and up
 			if new_coords.x + 1 < occupied_grid.size():
 				self_function.call(new_coords + Vector2i(1, 0), _name, atlas_coords + Vector2i(1, 0), index, self_function) # Right
-			if new_coords.y - 1 > 0:
+			if new_coords.y - 1 >= 0:
 				self_function.call(new_coords - Vector2i(0, 1), _name, atlas_coords + Vector2i(0, 1), index, self_function) # Up, remember that atlas coords are y up positive
 		
 		var source_id: int = layer.get_cell_source_id(coords)
@@ -486,6 +490,7 @@ func clear() -> void:
 	
 	objects_list = []
 	deleted_objects = []
+	Game.last_suggestion = []
 
 func save_level(directory: String) -> bool: # true if succeeds, false if fails
 	if directory.is_empty() or directory == "res://Levels/.csv": return false

@@ -136,15 +136,15 @@ def load_training_examples_by_player(finalScores):
 
 
 				elif "Ended Turn" in line:
-					s1 = dict(currentPrevState)
+					s1 = copy.deepcopy(currentPrevState)
 					a1 = dict(aiActions)
-					s2 = dict(blocks)
+					s2 = copy.deepcopy(blocks)
 					thisSequence.append([s1, a1, s2])
 
 					# totalInteractions+=1
 					playerControl = False
 					# freeze current prev state
-					currentPrevState = dict(blocks)
+					currentPrevState = copy.deepcopy(blocks)
 					aiActions = {}  # erase prior AI actions
 				elif "Player Turn" in line:
 					playerControl = True

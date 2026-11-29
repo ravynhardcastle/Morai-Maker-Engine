@@ -6,10 +6,12 @@
 # ————— IMPORTS ————— #
 import json
 import socket, csv, time, struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import numpy as np
 from pathlib import Path
 import tensorflow as tf
+for gpu in tf.config.list_physical_devices('GPU'):
+	tf.config.experimental.set_memory_growth(gpu, True) # Leave some memory for Godot
 # Old version, we are updating to a new version
 #from tflearn import conv_2d, max_pool_2d, local_response_normalization, batch_normalization, fully_connected, regression, input_data, dropout, custom_layer, flatten, reshape, embedding,conv_2d_transpose
 # New imports, swapping to tensorflow keras
@@ -28,6 +30,31 @@ minimumInteractionConfidence = 0.0001  # trying something lower than 0.01
 confidenceDelta = 0.001
 map_length = 40  # Left to right
 map_height = 15  # Top to bottom
+
+@dataclass
+class ServerState:
+	# So that I don't have to send 10000 parameters between Functions
+	minimumInteractionConfidence: float = minimumInteractionConfidence
+	confidenceDelta: float = confidenceDelta
+	prevMap: list | None = None
+	prevAction: list | None = None
+	prevStartX: int = -1
+	rejections: list = field(default_factory=list) # HOLD ON TO ALL REJECTIONS. NEVER ADD AGAIN
+	
+	# ————— Caches ————— #
+	object_sizes: dict = field(default_factory=dict) # Initialize the cache
+	object_layers: dict = field(default_factory=dict) # Initialize the cache
+	seen_tiles: set = field(default_factory=set) # So that the AI won't suggest any block the user hasn't placed yet (i.e. snow background on non-snow levels)
+	selection_cache: list = field(default_factory=list)
+	
+	# Reset every turn, passed through the entire pipeline so that evaluation can keep them updated
+	fg_grid: list = field(default_factory=list)
+	bg_grid: list = field(default_factory=list)
+	actionMask: np.ndarray | None = None
+	world: set | None = None
+	negatives: list | None = None
+	currMap: np.ndarray | None = None
+	thisStartX: int = -1
 # ————— END CONFIG ————— #
 
 # ————— Networking Functions ————— #
@@ -76,7 +103,7 @@ class Selection_Object:
 		return self.size == other.size and self.objects == other.objects
 
 	def __hash__(self):
-		return hash(self.objects)
+		return hash((self.size, tuple((o["name"], o["layer"], tuple(o["coords"])) for o in self.objects)))
 
 	def __repr__(self):
 		return f"Selection({self.name}, size={self.size}, strength={self.strength}, root={self.root_position}) (bottom left corner)"
@@ -177,7 +204,7 @@ def obtain_selection(selection_info, objects_data, fg_data, bg_data):
 
 	return Selection_Object((width, height), objects, (root_x, root_y)), sign
 ### NEGATIVE SELECTIONS
-def would_complete_negative(name, layer, x, y_bottom, world, negatives):
+def would_complete_negative(name, layer, x, y_bottom, world, negatives, fg_grid, bg_grid):
 	'''
 	True if placing a tile with name "name" would complete any negative selection,
 	if so, we wanna stop that action from happening
@@ -185,6 +212,10 @@ def would_complete_negative(name, layer, x, y_bottom, world, negatives):
 	NOTE, WE ARE REFERENCE FROM THE BOTTOM
 	'''
 	layer = layer.lower()
+	grid_height = len(fg_grid[0])
+	def is_empty(px, py):
+		gy = (grid_height - 1) - py
+		return 0 <= px < len(fg_grid) and 0 <= gy < grid_height and fg_grid[px][gy] == -1 and bg_grid[px][gy] == -1
 	for sel in negatives:
 		pieces = [(o["name"], o["layer"].lower(), o["coords"][0], o["coords"][1]) for o in sel.objects]
 		for (pname, player, dx, dy) in pieces:
@@ -192,7 +223,7 @@ def would_complete_negative(name, layer, x, y_bottom, world, negatives):
 				continue
 			# if this placement is that piece, the selection's bottom left would be here
 			ox, oy = x - dx, y_bottom - dy
-			if all((n, l, ox + px, oy + py) in world
+			if all(is_empty(ox + px, oy + py) if n == "EMPTY" else (n, l, ox + px, oy + py) in world
 				   for (n, l, px, py) in pieces
 				   if not (n == name and l == layer and px == dx and py == dy)):
 				return True
@@ -209,6 +240,7 @@ def server_process_godot_data(fg_data, bg_data, objects_data, start_x, allNames,
 	allNames: List of all of the names of objects that can be in the level.
 
 	THIS IS INDEXED FROM THE TOP LEFT CORNER
+	But we do our personal logic bottom left to be consistent with old morai logs
 	'''
 	# Create the tensor of our data.
 	map = np.zeros((map_width, map_height, len(allNames)), dtype=np.float32)
@@ -236,7 +268,7 @@ def server_process_godot_data(fg_data, bg_data, objects_data, start_x, allNames,
 			value = bg_data[true_x][y]
 			# Ensure its non-negative, and within the bounds
 			if value >=0 and value < len(objects) and objects[value] >= 0:
-				map[x][y][objects[value]] = 1.0
+				map[x][(map_height - 1) - y][objects[value]] = 1.0
 
 	# run it back for the foregrond
 	for x in range(map_width):
@@ -252,7 +284,7 @@ def server_process_godot_data(fg_data, bg_data, objects_data, start_x, allNames,
 			value = fg_data[true_x][y]
 			# Ensure its non-negative, and within the bounds of objects (value is an index into objects_data)
 			if value >=0 and value < len(objects) and objects[value] >= 0:
-				map[x][y][objects[value]] = 1.0
+				map[x][(map_height - 1) - y][objects[value]] = 1.0
 	# so this should be a tensor where we have x,y value, and at that x,y value we have the index of the object that is there
 	# or 0 if nothing is there
 	return map
@@ -301,8 +333,7 @@ def server_check_tile_placement(tile, pos, occupied_grid, object_sizes):
 def server_fill_placement(fill_grid, occupied_grid):
 	for cell in fill_grid:
 		occupied_grid[cell[0]][cell[1]] = 0 # just not -1, to show SOMETHING is here
-def server_get_action_mask(fg_grid, bg_grid, object_sizes, object_layers, start_x, actions, map_width:int=40, map_height:int=15):
-
+def server_get_action_mask(fg_grid, bg_grid, object_sizes, object_layers, seen_tiles, start_x, actions, map_width:int=40, map_height:int=15):
 	mask = np.zeros((map_width, map_height, len(actions)), dtype=bool)
 	for x in range(map_width):
 		for y in range(map_height):
@@ -310,9 +341,12 @@ def server_get_action_mask(fg_grid, bg_grid, object_sizes, object_layers, start_
 				tile = actions[z]
 				if tile not in object_sizes or tile not in object_layers:
 					continue # safe guard against.. well weird cases
+				if tile not in seen_tiles:
+					continue
 				fg = object_layers[tile] == "fg"
 				occupied_grid = fg_grid if fg else bg_grid
-				mask[x][y][z] = server_check_tile_placement(tile, (x + start_x, y), occupied_grid, object_sizes) is not None
+				# flip because our model is bottom up but the grids are top down
+				mask[x][y][z] = server_check_tile_placement(tile, (x + start_x, (map_height - 1) - y), occupied_grid, object_sizes) is not None
 	return mask
 #endregion
 # ————— END New Implementation ————— #
@@ -359,55 +393,33 @@ def server_create_socket(config: ServerConfig):
 	TCP_PORT = config.TCP_PORT
 
 	s = socket.socket()
+	s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1) # reuse existing addresses
 	s.bind((TCP_IP, TCP_PORT))
 	s.listen(1)
 	return s
 #endregion
-def init_server(config: ServerConfig):
+def init_server(config: ServerConfig, listener):
 	print("————— Starting Server Connection —————")
 
 	# Wait for the server connection
 	print(f"[Server] Listening on {config.TCP_IP}:{config.TCP_PORT}")
 	print(f"[Server] Waiting for connection from Godot.")
-	conn, addr = socket.accept()
+	conn, addr = listener.accept()
 	print(f"[Server] Connected {addr}. Thanks Godot! :)")
 
 	return conn, addr
 
-def server_connection_handler(config: ServerConfig, socket, model, minimumInteractionConfidence, confidenceDelta ):
-	conn, addr = init_server(config)
+def server_connection_handler(config: ServerConfig, listener, model):
+	conn, addr = init_server(config, listener)
 
-	# Initialize variables
-	prevMap = None
-	prevAction = None
-	prevStartX = -1
-	rejections = []  # HOLD ON TO ALL REJECTIONS. NEVER ADD AGAIN
-	# ————— Caches ————— #
-	object_sizes = {} # Initialize the cache
-	object_layers = {} # Initialize the cache
-	
-	# Reset every turn, passed through the entire pipeline so that evaluation can keep them updated
-	fg_grid = []
-	bg_grid = []
-	actionMask = None
-	world = None
-	negatives = None
-	currMap = None
-	thisStartX = -1
-
-	'''
-	This is the cache that holds all the selection information for the running application. It is in the following format:
-	List<Selection_Object>. Where a Selection 
-	'''
-	selection_cache = []
-	# ————— END Caches ————— #
+	state = ServerState()
 	# WAIT FOR PROMPT
 
 	while 1:
-		if attempt_server_receive(conn, model, minimumInteractionConfidence, confidenceDelta, prevMap, prevAction, prevStartX, rejections, object_sizes, object_layers, selection_cache, fg_grid, bg_grid, actionMask, world, negatives, currMap, thisStartX) == False:
+		if attempt_server_receive(conn, model, state) == False:
 			break
 
-def attempt_server_receive(conn, model, minimumInteractionConfidence, confidenceDelta, prevMap, prevAction, prevStartX: int, rejections: list, object_sizes: dict, object_layers: dict, selection_cache: list, fg_grid: list, bg_grid: list, actionMask, world, negatives, currMap, thisStartX, reply: bool = True) -> bool | None:
+def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) -> bool | None:
 	try:
 		length = struct.unpack(">I", server_receive(4, conn))[0]  # 4 because that's how many bytes we set in godot
 		data = json.loads(server_receive(length, conn))
@@ -440,52 +452,56 @@ def attempt_server_receive(conn, model, minimumInteractionConfidence, confidence
 			# Fill the object_layers "cache" (its not really a cache I know)
 			for object in objects_data:
 				if "name" in object and "layer" in object:
-					object_layers[object["name"]] = object["layer"]
-			thisStartX = int(data["camera"]) # jk this is actually called "camera"
+					state.object_layers[object["name"]] = object["layer"].lower() # its capitals in Godot
+					state.seen_tiles.add(object["name"])
+			state.thisStartX = int(data["camera"]) # jk this is actually called "camera"
 			if "cache" in data:
-				object_sizes = server_process_godot_cache(data["cache"])
+				state.object_sizes = server_process_godot_cache(data["cache"])
+			if "fg_objects" in data:
+				for name in state.object_sizes:
+					state.object_layers[name] = "fg" if name in data["fg_objects"] else "bg"
 			if "selections" in data:
-				selection_cache = server_process_godot_selection(data["selections"], selection_cache, objects_data, fg_data, bg_data)
-			if len(selection_cache) > 0:
+				state.selection_cache = server_process_godot_selection(data["selections"], state.selection_cache, objects_data, fg_data, bg_data)
+			if len(state.selection_cache) > 0:
 				print("----- Printing Selection Cache -----")
-				print(selection_cache)
+				print(state.selection_cache)
 				print("------------------------------------")
 			# ————— Need to convert everything to tensors ————— #
-			currMap = server_process_godot_data(fg_data, bg_data, objects_data, thisStartX, allNames, map_length, map_height)
+			state.currMap = server_process_godot_data(fg_data, bg_data, objects_data, state.thisStartX, allNames, map_length, map_height)
 			# ————— Action Masking ————— #
 			# making a copy, since these get modified and I dont wanna mess up the main ones
-			fg_grid = [column[:] for column in fg_data]
-			bg_grid = [column[:] for column in bg_data]
-			actionMask = server_get_action_mask(fg_grid, bg_grid, object_sizes, object_layers, thisStartX, actions, map_length, map_height)
-			negatives = [s for s in selection_cache if s.strength < 0]
-			world = {(o["name"], o["layer"].lower(), o["coords"][0], o["coords"][1])
+			state.fg_grid = [column[:] for column in fg_data]
+			state.bg_grid = [column[:] for column in bg_data]
+			state.actionMask = server_get_action_mask(state.fg_grid, state.bg_grid, state.object_sizes, state.object_layers, state.seen_tiles, state.thisStartX, actions, map_length, map_height)
+			state.negatives = [s for s in state.selection_cache if s.strength < 0]
+			state.world = {(o["name"], o["layer"].lower(), o["coords"][0], o["coords"][1])
 					 for o in objects_data if o.get("name") and "layer" in o and "coords" in o}
 			# ————— Retrain ————— #
-			if not prevMap == None and abs(thisStartX - prevStartX) < 30: # replace 30 with a threshold percentage!
+			if state.prevMap is not None and state.prevAction is not None and abs(state.thisStartX - state.prevStartX) < 30: # replace 30 with a threshold percentage!
 				anyChange = False
-				differenceX = thisStartX - prevStartX
+				differenceX = state.thisStartX - state.prevStartX
 				for x in range(0, map_length):
 					if x + differenceX < 40 and x + differenceX >= 0:
 						for y in range(0, 15):
-							for z in range(0, len(actions)):
-								if prevAction[x + differenceX][y][z] > 0:
-									if currMap[x][y][z] > 0:
+							for z in range(0, len(actions) - 1):
+								if state.prevAction[x + differenceX][y][z] > 0:
+									if state.currMap[x][y][z] > 0:
 										anyChange = True
-										prevAction[x + differenceX][y][z] += 0.1
+										state.prevAction[x + differenceX][y][z] += 0.1
 									else:
 										anyChange = True
-										prevAction[x + differenceX][y][z] -= 0.1
+										state.prevAction[x + differenceX][y][z] -= 0.1
 
-										print("REMOVED: " + str([actions[z], x + thisStartX, y]))
-								elif currMap[x][y][z] > 0:
+										print("REMOVED: " + str([actions[z], x + state.thisStartX, y]))
+								elif state.currMap[x][y][z] > 0:
 									anyChange = True
-									prevAction[x + differenceX][y][z] += 0.1
+									state.prevAction[x + differenceX][y][z] += 0.1
 				# LEARN
 				if anyChange:
-					minimumInteractionConfidence += confidenceDelta
+					state.minimumInteractionConfidence += state.confidenceDelta
 					print("RETRAIN")
-					model.fit(np.array([prevMap]),
-							  np.array([prevAction]),
+					model.fit(np.array([state.prevMap]),
+							  np.array([state.prevAction]),
 							  epochs=1,
 							  shuffle=False,
 							  batch_size=1,)
@@ -495,11 +511,11 @@ def attempt_server_receive(conn, model, minimumInteractionConfidence, confidence
 
 			# REPLY
 			if reply:
-				server_reply(conn, model, minimumInteractionConfidence, confidenceDelta, prevMap, prevAction, prevStartX, rejections, object_sizes, object_layers, fg_grid, bg_grid, actionMask, world, negatives, currMap, thisStartX)
+				server_reply(conn, model, state)
 			
 			return True
 	except ConnectionError as e:
-		print(f"[Server] Connection error: {e}. CLosing Connection")
+		print(f"[Server] Connection error: {e}. Closing Connection")
 		conn.close()
 		del conn
 		return False
@@ -510,9 +526,10 @@ def attempt_server_receive(conn, model, minimumInteractionConfidence, confidence
 	
 	return None
 
-def server_reply(conn, model, minimumInteractionConfidence, confidenceDelta, prevMap, prevAction, prevStartX, rejections: list, object_sizes: dict, object_layers: dict, fg_grid, bg_grid, actionMask, world, negatives, currMap, thisStartX: int, override_actions: dict[int, dict[int, list[int]]] | None = None):
+def server_reply(conn, model, state: ServerState, override_actions: dict[int, dict[int, list[int]]] | None = None):
 	# TODO: Override actions
-	predY = model.predict(np.array([currMap]))
+	assert state.currMap is not None and state.actionMask is not None and state.world is not None
+	predY = model.predict(np.array([state.currMap]))
 	thisAction = GetEmptyMap(actions)
 	
 	toString = ""
@@ -524,43 +541,43 @@ def server_reply(conn, model, minimumInteractionConfidence, confidenceDelta, pre
 	for x in range(0, map_length):
 		for y in range(0, map_height):
 			for z in range(0, len(actions)):
-				if predY[0][x][y][z] > minimumInteractionConfidence and currMap[x][y][z] == 0 and len(sents) < 30 and actionMask[x][y][z]:
-					if not [actions[z], x + thisStartX, y] in rejections:
+				if predY[0][x][y][z] > state.minimumInteractionConfidence and state.currMap[x][y][z] == 0 and len(sents) < 30 and state.actionMask[x][y][z]:
+					if not [actions[z], x + state.thisStartX, y] in state.rejections:
 						#conn.send(str(x) + "," + str(y) + "," + str(z) + "," + str(predY[0][x][y][z]) + "*") # Commenting out to try a different style
 
 						# ACTION MASKING, MAKE SURE WE NOTE THAT WE ARE CLAIMING SPACE
 						# We try to claim the space (if we can)
-						placed_grid = fg_grid if object_layers[actions[z]] == "fg" else bg_grid
-						fill_grid = server_check_tile_placement(actions[z], (x + thisStartX, y), placed_grid, object_sizes)
+						placed_grid = state.fg_grid if state.object_layers[actions[z]] == "fg" else state.bg_grid
+						fill_grid = server_check_tile_placement(actions[z], (x + state.thisStartX, (map_height - 1) - y), placed_grid, state.object_sizes) # grids are from the top
 						# nah, cant do it
 						if fill_grid is None:
 							continue
 
 						# NEW: batch-aware negative selection check
-						y_bottom = (map_height - 1) - y  # grid y (from the top) -> y from the bottom
-						layer = object_layers[actions[z]]
-						if negatives and would_complete_negative(actions[z], layer, x + thisStartX, y_bottom, world, negatives):
+						y_bottom = y  # this is here because we used to flip it differently but now we don't
+						layer = state.object_layers[actions[z]]
+						if state.negatives and would_complete_negative(actions[z], layer, x + state.thisStartX, y_bottom, state.world, state.negatives, state.fg_grid, state.bg_grid):
 							continue  # this would finish a negative shape, skip it
-						world.add((actions[z], layer.lower(), x + thisStartX,y_bottom))  # later suggestions in this batch see it
+						state.world.add((actions[z], layer.lower(), x + state.thisStartX,y_bottom))  # later suggestions in this batch see it
 						# fill our local grid so we dont try to play ontop of it later
 						server_fill_placement(fill_grid, placed_grid)
 						# END ACTION MASKING INCLUSION ————————————————————————————————
 
 						sents.append([x, y, z])
-						print("SENDING: " + str([actions[z], x + thisStartX, y, predY[0][x][y][z]]))
-						rejections.append([actions[z], x + thisStartX, y])
+						print("SENDING: " + str([actions[z], x + state.thisStartX, y, predY[0][x][y][z]]))
+						state.rejections.append([actions[z], x + state.thisStartX, y])
 						thisAction[x][y][z] = predY[0][x][y][z]
 						nothingSent = False
 				elif nothingSent:
-					if predY[0][x][y][z] > maxVal and currMap[x][y][z] == 0 and not z == len(actions) - 1 and actionMask[x][y][z]:
-						if not [actions[z], x + thisStartX, y] in rejections:
+					if predY[0][x][y][z] > maxVal and state.currMap[x][y][z] == 0 and not z == len(actions) - 1 and state.actionMask[x][y][z]:
+						if not [actions[z], x + state.thisStartX, y] in state.rejections:
 							maxToSend = [x, y, z, predY[0][x][y][z]]
 							maxVal = predY[0][x][y][z]
 	# MUST DO SOMETHING
 	if nothingSent and len(maxToSend) > 0:
-		thisAction[maxToSend[0]][maxToSend[1]][maxToSend[2]] = minimumInteractionConfidence + confidenceDelta
+		thisAction[maxToSend[0]][maxToSend[1]][maxToSend[2]] = state.minimumInteractionConfidence + state.confidenceDelta
 		sents.append([maxToSend[0], maxToSend[1], maxToSend[2]])
-		#rejections.append([actions[maxToSend[2]], maxToSend[0] + thisStartX, maxToSend[1]]) # Do we need to do this? im unsure
+		state.rejections.append([actions[maxToSend[2]], maxToSend[0] + state.thisStartX, maxToSend[1]])
 		#conn.send(str(maxToSend[0]) + "," + str(maxToSend[1]) + "," + str(maxToSend[2]) + "," + str(maxToSend[3]) + "*") # since we are appending,
 		# at the above line, we dont need to send this individually
 		print("FAILURE CASE: " + str([actions[maxToSend[2]], maxToSend[0], maxToSend[1], maxToSend[3]]))
@@ -576,24 +593,24 @@ def server_reply(conn, model, minimumInteractionConfidence, confidenceDelta, pre
 	server_suggestions = []
 	for sent in sents:
 		server_suggestions.append({
-			"coords": (sent[0] + thisStartX, sent[1]),
+			"coords": (sent[0] + state.thisStartX, sent[1]),
 			"name": actions[sent[2]],
-			"size": object_sizes.get(actions[sent[2]]),  # default size is 1x1 if not found in cache
+			"size": state.object_sizes.get(actions[sent[2]]),  # default size is 1x1 if not found in cache
 			"confidence": float(predY[0][sent[0]][sent[1]][sent[2]])
 		})
 
 	# Yippie, time to send to Godot!
 	server_send({"suggestions": server_suggestions}, conn)
-	prevMap = list(currMap)
-	prevAction = list(thisAction)
-	prevStartX = thisStartX
+	state.prevMap = list(state.currMap)
+	state.prevAction = list(thisAction)
+	state.prevStartX = state.thisStartX
 	#conn, addr = socket.accept()  # Reset (i dont think we actually want to do this? NOPE we dont lol)
 
 def main():
 	config = ServerConfig()
+	listener = server_create_socket(config)
 	model = server_create_model(force_retrain=False)
-	socket = server_create_socket(config)
-	server_connection_handler(config=config, socket=socket, model=model, minimumInteractionConfidence=minimumInteractionConfidence, confidenceDelta=confidenceDelta)
+	server_connection_handler(config=config, listener=listener, model=model)
 
 
 if __name__ == "__main__":
