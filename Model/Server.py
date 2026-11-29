@@ -231,62 +231,27 @@ def would_complete_negative(name, layer, x, y_bottom, world, negatives, fg_grid,
 #endregion
 
 #region Data processing
-def server_process_godot_data(fg_data, bg_data, objects_data, start_x, allNames, map_width:int =40, map_height:int=15):
+def server_process_godot_data(objects_data, start_x, allNames, map_width:int =40, map_height:int=15):
 	'''
-	fg_data: 2D list of either -1 or the index of the object in objects_data (0,0) is the top left
-	bg_data: 2D list of either -1 or the index of the object in objects_data (0,0) is the top left
 	objects_data: list of dicts, each dict has keys "coords", "layer", and "name"
 	start_x: the x coord which will be used to offset the x values of the objects in objects_data
 	allNames: List of all of the names of objects that can be in the level.
 
-	THIS IS INDEXED FROM THE TOP LEFT CORNER
+	Godot is indexed from top left
 	But we do our personal logic bottom left to be consistent with old morai logs
 	'''
 	# Create the tensor of our data.
 	map = np.zeros((map_width, map_height, len(allNames)), dtype=np.float32)
 	# process the objects by connecting them to objects within the allNames list
 	#TODO: Its important to ensure that allNames actually contains all the objects that are within our data
-	objects = []
 	for object in objects_data:
-		# This name SHOULD be in this list
-		if object.get("name") in allNames:
-			objects.append(allNames.index(object["name"]))
-		else:
-			# cause -1 means nothing is there
-			objects.append(-1)
-	# Process the Background
-	for x in range(map_width):
-		# Consider the offset
-		true_x = x + start_x
-		# Ensure we are within bounds of the level
-		if true_x < 0 or true_x >= len(bg_data):
+		# Deleted objects are empty, and this name SHOULD be in this list
+		if object.get("name") not in allNames:
 			continue
-		for y in range(map_height):
-			if y >= len(bg_data[true_x]):
-				continue
-			# its valid if its not -1
-			value = bg_data[true_x][y]
-			# Ensure its non-negative, and within the bounds
-			if value >=0 and value < len(objects) and objects[value] >= 0:
-				map[x][(map_height - 1) - y][objects[value]] = 1.0
-
-	# run it back for the foregrond
-	for x in range(map_width):
-		# Consider the offset
-		true_x = x + start_x
-		# Ensure we are within bounds of the level
-		if true_x < 0 or true_x >= len(fg_data):
-			continue
-		for y in range(map_height):
-			if y >= len(fg_data[true_x]):
-				continue
-			# its valid if its not -1
-			value = fg_data[true_x][y]
-			# Ensure its non-negative, and within the bounds of objects (value is an index into objects_data)
-			if value >=0 and value < len(objects) and objects[value] >= 0:
-				map[x][(map_height - 1) - y][objects[value]] = 1.0
-	# so this should be a tensor where we have x,y value, and at that x,y value we have the index of the object that is there
-	# or 0 if nothing is there
+		x = object["coords"][0] - start_x
+		y = object["coords"][1]
+		if 0 <= x < map_width and 0 <= y < map_height:
+			map[x][y][allNames.index(object["name"])] = 1.0
 	return map
 def server_process_godot_cache(cache_data):
 	'''
@@ -467,7 +432,7 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 				print(state.selection_cache)
 				print("------------------------------------")
 			# ————— Need to convert everything to tensors ————— #
-			state.currMap = server_process_godot_data(fg_data, bg_data, objects_data, state.thisStartX, allNames, map_length, map_height)
+			state.currMap = server_process_godot_data(objects_data, state.thisStartX, allNames, map_length, map_height)
 			# ————— Action Masking ————— #
 			# making a copy, since these get modified and I dont wanna mess up the main ones
 			state.fg_grid = [column[:] for column in fg_data]
@@ -536,7 +501,8 @@ def server_reply(conn, model, state: ServerState, override_actions: dict[int, di
 		for x in override_actions:
 			for y in override_actions[x]:
 				for z in override_actions[x][y]:
-					server_suggestions.append({"coords": (x, y), "name": allNames[z], "size": state.object_sizes.get(allNames[z]), "confidence": 1.0})
+					godot_x = x + 1 if allNames[z] == "Flag" else x # Godot has the flag on the right of what they have it in Unity
+					server_suggestions.append({"coords": (godot_x, y), "name": allNames[z], "size": state.object_sizes.get(allNames[z]), "confidence": 1.0})
 					window_x = x - state.thisStartX
 					if is_ai and z < len(actions) - 1:
 						state.rejections.append([actions[z], x, y])

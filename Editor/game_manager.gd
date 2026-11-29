@@ -126,7 +126,7 @@ func send_state(objects_list: Array[Dictionary], occupied_fg_grid: Array[Array],
 
 	# If our status is messed up, save what we have rn into pending
 	if server.get_status() != StreamPeerTCP.STATUS_CONNECTED:
-		pending = [objects_list, occupied_fg_grid, occupied_bg_grid, camera_position]
+		pending = [objects_list, occupied_fg_grid, occupied_bg_grid, selections_list, camera_position]
 		return
 	
 	# We need to convert the Vector2i's to arrays or else they'll just send as strings

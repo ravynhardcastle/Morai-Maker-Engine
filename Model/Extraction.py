@@ -75,6 +75,28 @@ def extract_levels(path = data_path):
 						remove_entry(ai_accepteds, turn, x, y, removal)
 			removals.append(current_removals)
 
+		def remove_tile(x: int, y: int, index: int):
+			objects[x][y].remove(index)
+			if len(objects[x][y]) == 0:
+				objects[x].pop(y)
+			if len(objects[x]) == 0:
+				objects.pop(x)
+			if x in player_actions[turn].keys() and y in player_actions[turn][x].keys() and index in player_actions[turn][x][y]:
+				remove_entry(player_actions, turn, x, y, index)
+			else:
+				if not x in player_removals[turn]:
+					player_removals[turn][x] = {}
+				if not y in player_removals[turn][x]:
+					player_removals[turn][x][y] = []
+				player_removals[turn][x][y].append(index)
+			if x in ai_actions[turn].keys() and y in ai_actions[turn][x].keys() and index in ai_actions[turn][x][y]:
+				# Store the removal in the list of rejected AI suggestions
+				if not x in ai_removals[turn]:
+					ai_removals[turn][x] = {}
+				if not y in ai_removals[turn][x]:
+					ai_removals[turn][x][y] = []
+				ai_removals[turn][x][y].append(index)
+
 		for i, line in enumerate(content):
 			if line == prev_line: continue # sometimes theres a bug with double clicks I think
 			repeated = i + 1 < len(content) and content[i + 1] == line
@@ -103,26 +125,7 @@ def extract_levels(path = data_path):
 						x, y = find_bottom_left(objects, x, y, addition_index)
 					if x in objects.keys() and y in objects[x].keys() and addition_index in objects[x][y]:
 						# If the object already exists, trying to add it again is actually removing it
-						objects[x][y].remove(addition_index)
-						if len(objects[x][y]) == 0:
-							objects[x].pop(y)
-						if len(objects[x]) == 0:
-							objects.pop(x)
-						if x in player_actions[turn].keys() and y in player_actions[turn][x].keys() and addition_index in player_actions[turn][x][y]:
-							remove_entry(player_actions, turn, x, y, addition_index)
-						else:
-							if not x in player_removals[turn]:
-								player_removals[turn][x] = {}
-							if not y in player_removals[turn][x]:
-								player_removals[turn][x][y] = []
-							player_removals[turn][x][y].append(addition_index)
-						if x in ai_actions[turn].keys() and y in ai_actions[turn][x].keys() and addition_index in ai_actions[turn][x][y]:
-							# Store the removal in the list of rejected AI suggestions
-							if not x in ai_removals[turn]:
-								ai_removals[turn][x] = {}
-							if not y in ai_removals[turn][x]:
-								ai_removals[turn][x][y] = []
-							ai_removals[turn][x][y].append(addition_index)
+						remove_tile(x, y, addition_index)
 					else:
 						if not x in objects.keys():
 							objects[x] = {}
@@ -170,8 +173,14 @@ def extract_levels(path = data_path):
 				player_control = True
 				design_mode = False
 				last_hit = 0
-			elif "Grid Cleared" in line and not design_mode:
-				last_hit = float(line.split("time = ")[-1])
+			elif "Grid Cleared" in line:
+				if not design_mode:
+					last_hit = float(line.split("time = ")[-1])
+				else:
+					for x in list(objects.keys()):
+						for y in list(objects[x].keys()):
+							for index in list(objects[x][y]):
+								remove_tile(x, y, index)
 			elif "Player Turn" in line:
 				player_control = True
 

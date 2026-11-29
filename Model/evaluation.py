@@ -10,9 +10,9 @@ from dataclasses import dataclass
 import numpy as np
 from pathlib import Path
 import tensorflow as tf
-tf.config.set_visible_devices([], 'GPU')
-#for gpu in tf.config.list_physical_devices('GPU'):
-#	tf.config.experimental.set_memory_growth(gpu, True) # Leave some memory for Godot
+#tf.config.set_visible_devices([], 'GPU')
+for gpu in tf.config.list_physical_devices('GPU'):
+	tf.config.experimental.set_memory_growth(gpu, True) # Leave some memory for Godot
 # Old version, we are updating to a new version
 #from tflearn import conv_2d, max_pool_2d, local_response_normalization, batch_normalization, fully_connected, regression, input_data, dropout, custom_layer, flatten, reshape, embedding,conv_2d_transpose
 # New imports, swapping to tensorflow keras
@@ -45,6 +45,7 @@ def main():
 
 	config = ServerConfig()
 	model = server_create_model(force_retrain = False) # TODO: Set this to True later 
+	initial_weights = model.get_weights()
 	listener = server_create_socket(config)
 
 	conn, addr = init_server(config, listener)
@@ -69,10 +70,12 @@ def main():
 		print("Server turn somehow interrupted?")
 		return False
 
-
+	print("Evaluations start")
 	for level_name in levels:
-		model = server_create_model(force_retrain = False) # TODO: Set this to True later 
-		server_state = ServerState()
+		model.set_weights(initial_weights)
+		for variable in model.optimizer.variables:
+			variable.assign(tf.zeros_like(variable))
+		server_state = ServerState(object_sizes=server_state.object_sizes, object_layers=server_state.object_layers)
 		server_send({"clear": True}, conn)
 		
 		level = levels[level_name]
@@ -83,7 +86,7 @@ def main():
 			return
 
 		camera = 0
-		for turn in range(len(level["player_actions"])):
+		for turn in range(len(level["player_actions"]) - 1):
 			state: dict[int, dict[int, list[int]]] = level["state"][turn]
 			additions: int = level["additions"][turn]
 			removals: int = level["removals"][turn]
@@ -95,7 +98,7 @@ def main():
 			if turn > 0:
 				server_send_actions(ai_actions, True)
 
-			server_send({"remove": [{"name": allNames[z], "coords": (x, y)} for x in player_removals for y in player_removals[x] for z in player_removals[x][y]]}, conn)
+			server_send({"remove": [{"name": allNames[z], "coords": (x + 1 if allNames[z] == "Flag" else x, y)} for x in player_removals for y in player_removals[x] for z in player_removals[x][y]]}, conn)
 
 			# player action
 			server_send_actions(player_actions, False)
@@ -107,6 +110,7 @@ def main():
 
 			if not server_receive():
 				return
+	print("Evaluations end")
 
 if __name__ == '__main__':
 	main()
