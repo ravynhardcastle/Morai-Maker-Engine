@@ -10,8 +10,9 @@ from dataclasses import dataclass
 import numpy as np
 from pathlib import Path
 import tensorflow as tf
-for gpu in tf.config.list_physical_devices('GPU'):
-	tf.config.experimental.set_memory_growth(gpu, True) # Leave some memory for Godot
+tf.config.set_visible_devices([], 'GPU')
+#for gpu in tf.config.list_physical_devices('GPU'):
+#	tf.config.experimental.set_memory_growth(gpu, True) # Leave some memory for Godot
 # Old version, we are updating to a new version
 #from tflearn import conv_2d, max_pool_2d, local_response_normalization, batch_normalization, fully_connected, regression, input_data, dropout, custom_layer, flatten, reshape, embedding,conv_2d_transpose
 # New imports, swapping to tensorflow keras

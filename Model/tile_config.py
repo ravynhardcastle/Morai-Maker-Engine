@@ -72,10 +72,33 @@ actions = [
 	'Bark',
 	'Nothing'
 ]
+# Every tile size according to the old Unity stuff
+# Flag, Bridge, Plant and Lakitu are bigger in Unity than Godot which is why this matters
+tile_sizes = {
+	'Pipe': (2, 2),
+	'PipeBody': (2, 1),
+	'Bush': (2, 1),
+	'Bush 2': (3, 1),
+	'Hill': (5, 3),
+	'Cloud': (2, 2),
+	'Cloud 2': (3, 2),
+	'Tree': (1, 2),
+	'Tree 2': (1, 3),
+	'Snow Tree': (1, 2),
+	'Snow Tree 2': (1, 3),
+	'Castle': (5, 5),
+	'Waves': (2, 1),
+	'Cannon': (1, 2),
+	'Bar': (3, 1),
+	'Plant': (2, 2),
+	'Flag': (2, 11),
+	'Bridge': (1, 2),
+	'Lakitu': (1, 2),
+}
 
 
 '''
-Old function body here as a backup / refernece
+Old function body here as a backup / reference
 
 				dataSplits = data.split("|")
 

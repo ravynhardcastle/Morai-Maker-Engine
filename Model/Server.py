@@ -536,11 +536,9 @@ def server_reply(conn, model, state: ServerState, override_actions: dict[int, di
 		for x in override_actions:
 			for y in override_actions[x]:
 				for z in override_actions[x][y]:
-					if z >= len(actions) - 1:
-						continue
-					server_suggestions.append({"coords": (x, y), "name": actions[z], "size": state.object_sizes.get(actions[z]), "confidence": 1.0})
+					server_suggestions.append({"coords": (x, y), "name": allNames[z], "size": state.object_sizes.get(allNames[z]), "confidence": 1.0})
 					window_x = x - state.thisStartX
-					if is_ai:
+					if is_ai and z < len(actions) - 1:
 						state.rejections.append([actions[z], x, y])
 						if 0 <= window_x < map_length and 0 <= y < map_height:
 							thisAction[window_x][y][z] = max(float(predY[0][window_x][y][z]), state.minimumInteractionConfidence + state.confidenceDelta)
