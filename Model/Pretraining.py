@@ -28,9 +28,16 @@ from Server import server_build_model, MODEL_PATH
 
 
 # ————— CONSTANTS ————— #
+# data 1
 data_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "Log Data"
-scores_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "totalResults.csv"
 testNames = ['0215', '1206', '2114', '2005', '1204', '2101', '2001', '1200', '1002', '1203', '0103']
+# data 2
+# These are just gonna be added to the other path
+#data_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "Log Data 2"
+#testNames = ['3310'] # NOTE, THESE DONT HAVE THE FINAL SCORES ASSOCIATED WITH THEM
+
+scores_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "totalResults.csv"
+
 # ————— END CONSTANTS ————— #
 
 
@@ -134,7 +141,28 @@ def load_training_examples_by_player(finalScores):
 								blocks[x][y][allNames.index(nameOfAddition)] = 1
 
 
+				# STUDY TWO DATA ADDITION: We need to account for these actually have "removed" in their data
+				elif "Remove" in line and " at " in line:
+					subline = line[7:]
+					atStart = subline.find(" at ")
+					nameOfRemoval = subline[:atStart]
 
+					subline = subline[atStart + 4:]
+					indexTimeSplit = subline.split(":  ")
+					indexString = indexTimeSplit[0]
+					indexSplit = indexString.split(", ")
+					trueTime = float(indexTimeSplit[1][7:])
+					x = int(indexSplit[0])
+					y = int(indexSplit[1])
+
+					if designMode:
+						if playerControl:
+							if x in blocks.keys() and y in blocks[x].keys() and blocks[x][y][allNames.index(nameOfRemoval)] > 0:
+								# Player Removed
+								blocks[x][y][allNames.index(nameOfRemoval)] = 0
+								if x in aiActions.keys() and y in aiActions[x].keys() and aiActions[x][y][
+									allNames.index(nameOfRemoval)] > 0:
+									totalDeletions += 1
 				elif "Ended Turn" in line:
 					s1 = copy.deepcopy(currentPrevState)
 					a1 = dict(aiActions)
