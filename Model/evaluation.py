@@ -3,7 +3,7 @@
 from Pretraining import data_path, scores_path, testNames # use the same ones from Pretraining.py
 from tile_config import allNames
 from Extraction import extract_levels
-from Server import server_create_model, ServerConfig, ServerState, server_create_socket, server_send, init_server, attempt_server_receive, server_reply
+from Server import server_create_model, ServerConfig, ServerState, server_create_socket, server_send, init_server, attempt_server_receive, server_reply, map_length
 import json
 import csv, time, struct
 from dataclasses import dataclass
@@ -11,7 +11,7 @@ import numpy as np
 from pathlib import Path
 import tensorflow as tf
 for gpu in tf.config.list_physical_devices('GPU'):
-	tf.config.experimental.set_memory_growth(gpu, True) # only take GPU memory as needed, Godot needs some too
+	tf.config.experimental.set_memory_growth(gpu, True) # Leave some memory for Godot
 # Old version, we are updating to a new version
 #from tflearn import conv_2d, max_pool_2d, local_response_normalization, batch_normalization, fully_connected, regression, input_data, dropout, custom_layer, flatten, reshape, embedding,conv_2d_transpose
 # New imports, swapping to tensorflow keras
@@ -21,8 +21,23 @@ from tile_config import allNames, actions
 # ————— END IMPORTS ————— #
 
 # ————— CONSTANTS ————— #
-
+level_width = 100
 # ————— END CONSTANTS ————— #
+
+def pick_camera(ai_actions: dict[int, dict[int, list[int]]], previous_camera: int) -> int:
+	# Guesses what the camera position should be by checking the most likely spot based on objects placed
+	best_camera = previous_camera
+	best_count = -1
+	for camera in range(0, level_width - map_length + 1):
+		count = 0
+		for x in ai_actions:
+			if camera <= x < camera + map_length:
+				for y in ai_actions[x]:
+					count += len(ai_actions[x][y])
+		if count > best_count or (count == best_count and abs(camera - previous_camera) < abs(best_camera - previous_camera)):
+			best_camera = camera
+			best_count = count
+	return best_camera
 
 def main():
 	levels = extract_levels() # TODO: specify data path for testing set seperate from training set. For now we're just doing it all
@@ -36,8 +51,8 @@ def main():
 	# Initialize variables
 	server_state = ServerState()
 
-	def server_send_actions(override_actions: dict[int, dict[int, list[int]]]):
-		server_reply(conn, model, server_state, override_actions)
+	def server_send_actions(override_actions: dict[int, dict[int, list[int]]], is_ai: bool):
+		server_reply(conn, model, server_state, override_actions, is_ai)
 
 	def server_receive() -> bool:
 		while True:
@@ -55,9 +70,18 @@ def main():
 
 
 	for level_name in levels:
+		model = server_create_model(force_retrain = False) # TODO: Set this to True later 
+		server_state = ServerState()
+		server_send({"clear": True}, conn)
+		
 		level = levels[level_name]
 		final_level: dict[int, dict[int, list[int]]] = level["final_level"]
 
+		server_send({"end_turn": True}, conn)
+		if not server_receive():
+			return
+
+		camera = 0
 		for turn in range(len(level["player_actions"])):
 			state: dict[int, dict[int, list[int]]] = level["state"][turn]
 			additions: int = level["additions"][turn]
@@ -66,15 +90,22 @@ def main():
 			ai_actions: dict[int, dict[int, list[int]]] = level["ai_actions"][turn]
 			ai_accepteds: dict[int, dict[int, list[int]]] = level["ai_accepteds"][turn]
 			ai_removals: dict[int, dict[int, list[int]]] = level["ai_removals"][turn]
+			player_removals: dict[int, dict[int, list[int]]] = level["player_removals"][turn]
 			if turn > 0:
-				server_send_actions(ai_actions)
+				server_send_actions(ai_actions, True)
+
+			server_send({"remove": [{"name": allNames[z], "coords": (x, y)} for x in player_removals for y in player_removals[x] for z in player_removals[x][y]]}, conn)
 
 			# player action
-			server_send_actions(player_actions)
+			server_send_actions(player_actions, False)
+
+			next_ai_actions = level["ai_actions"][turn + 1] if turn + 1 < len(level["ai_actions"]) else {}
+			camera = pick_camera(next_ai_actions, camera)
+			server_send({"camera": camera}, conn)
+			server_send({"end_turn": True}, conn)
+
 			if not server_receive():
 				return
-
-			server_send({"end_turn": True}, conn)
 
 if __name__ == '__main__':
 	main()

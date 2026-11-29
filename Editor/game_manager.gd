@@ -16,9 +16,12 @@ var rl_name_scene: Dictionary[StringName, bool] # Whether or not a tile is a sce
 var fg_objects: Array[StringName] # List of objects that are in the foreground
 
 signal receive_suggestion(tile: StringName, coords: Vector2i)
+signal receive_removal(tile: StringName, coords: Vector2i)
+signal receive_camera(x: int)
 var last_suggestion: Array[Dictionary] # Most recent suggestion given
 
 signal end_turn
+signal clear
 
 var selected_tile: EditorTile:
 	set(new_tile):
@@ -71,8 +74,17 @@ func _process(_delta: float) -> void:
 		var suggestions = data.get("suggestions")
 		if (suggestions): _on_receive_suggestion(suggestions)
 		
+		var removals = data.get("remove")
+		if (removals): _on_receive_removal(removals)
+		
+		var camera_x = data.get("camera")
+		if (camera_x != null): receive_camera.emit(int(camera_x))
+		
 		var end_turn_python = data.get("end_turn")
 		if end_turn_python: end_turn.emit()
+		
+		var clear_python = data.get("clear")
+		if clear_python: clear.emit()
 	else:
 		print("[Client] Failed to read server sent data")
 		
@@ -100,6 +112,12 @@ func _on_receive_suggestion(suggestion: Array) -> void:
 		var coords: Vector2i = Vector2i(suggest.coords[0], grid_size.y - 1 - suggest.coords[1]) # Flip y-axis since python operates 0, 0 on bottom left
 		receive_suggestion.emit(tile, coords)
 	
+func _on_receive_removal(removal: Array) -> void:
+	for remove: Dictionary in removal:
+		var tile: StringName = remove.name
+		var coords: Vector2i = Vector2i(remove.coords[0], grid_size.y - 1 - remove.coords[1])
+		receive_removal.emit(tile, coords)
+
 
 		
 func send_state(objects_list: Array[Dictionary], occupied_fg_grid: Array[Array], occupied_bg_grid: Array[Array], selections_list: Array[Dictionary], camera_position: int) -> void: # info in tile_map.gd
@@ -108,7 +126,7 @@ func send_state(objects_list: Array[Dictionary], occupied_fg_grid: Array[Array],
 
 	# If our status is messed up, save what we have rn into pending
 	if server.get_status() != StreamPeerTCP.STATUS_CONNECTED:
-		pending = [objects_list, occupied_fg_grid, occupied_bg_grid, selections_list, camera_position]
+		pending = [objects_list, occupied_fg_grid, occupied_bg_grid, camera_position]
 		return
 	
 	# We need to convert the Vector2i's to arrays or else they'll just send as strings

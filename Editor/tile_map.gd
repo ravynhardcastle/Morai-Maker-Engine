@@ -109,7 +109,10 @@ func _ready() -> void:
 	RenderingServer.frame_pre_draw.connect(_sync_cursor)
 	generate_map()
 	Game.receive_suggestion.connect(_on_receive_suggestion)
+	Game.receive_removal.connect(_on_receive_removal)
+	Game.receive_camera.connect(_on_receive_camera)
 	Game.end_turn.connect(_on_end_turn_button_pressed)
+	Game.clear.connect(clear)
 
 func _physics_process(_delta: float) -> void:
 	# Highlight the tile / semantic object you're selecting
@@ -255,6 +258,12 @@ func _on_selecting_box_draw() -> void:
 func _on_receive_suggestion(tile: StringName, coords: Vector2i):
 	if place_object(tile, coords):
 		Game.last_suggestion.append({"name": tile, "coords": coords, "object_index": last_object_index})
+
+func _on_receive_removal(tile: StringName, coords: Vector2i):
+	delete_object(objects_list.find_custom(func(object): return not object.is_empty() and object.name == tile and object.coords == coords))
+
+func _on_receive_camera(x: int):
+	camera.position.x = x * tile_size
 
 func make_selection_rect(_selection_start: Vector2i, _selection_end: Vector2i) -> Rect2i:
 	var offset: Vector2i = Vector2i(tile_size if _selection_end.x < 0 else 0, tile_size if _selection_end.y < 0 else 0)

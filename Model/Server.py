@@ -526,12 +526,31 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 	
 	return None
 
-def server_reply(conn, model, state: ServerState, override_actions: dict[int, dict[int, list[int]]] | None = None):
-	# TODO: Override actions
+def server_reply(conn, model, state: ServerState, override_actions: dict[int, dict[int, list[int]]] | None = None, is_ai: bool = True):
 	assert state.currMap is not None and state.actionMask is not None and state.world is not None
 	predY = model.predict(np.array([state.currMap]))
 	thisAction = GetEmptyMap(actions)
 	
+	if override_actions is not None:
+		server_suggestions = []
+		for x in override_actions:
+			for y in override_actions[x]:
+				for z in override_actions[x][y]:
+					if z >= len(actions) - 1:
+						continue
+					server_suggestions.append({"coords": (x, y), "name": actions[z], "size": state.object_sizes.get(actions[z]), "confidence": 1.0})
+					window_x = x - state.thisStartX
+					if is_ai:
+						state.rejections.append([actions[z], x, y])
+						if 0 <= window_x < map_length and 0 <= y < map_height:
+							thisAction[window_x][y][z] = max(float(predY[0][window_x][y][z]), state.minimumInteractionConfidence + state.confidenceDelta)
+		server_send({"suggestions": server_suggestions}, conn)
+		if is_ai:
+			state.prevMap = list(state.currMap)
+			state.prevAction = list(thisAction)
+			state.prevStartX = state.thisStartX
+		return
+
 	toString = ""
 	nothingSent = True
 	maxToSend = []

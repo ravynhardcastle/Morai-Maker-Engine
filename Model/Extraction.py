@@ -36,16 +36,19 @@ def main():
 def extract_levels(path = data_path):
 	levels = {}
 	for file_name in path.glob('*/*.txt'):
-		levels[file_name] = {}
 		content = []
 		with open(file_name) as file:
 			content = file.readlines()
+		if len(content) == 0: continue
+		if not "Study Start:" in content[0]: continue
+		levels[file_name] = {}
 		content = [x.strip() for x in content]
 		objects: dict[int, dict[int, list[int]]] = {} # Always the most recent rep of level
 		player_actions: list[dict[int, dict[int, list[int]]]] = [{}] # What was added to the level by the player every turn
 		ai_actions: list[dict[int, dict[int, list[int]]]] = [{}]
 		ai_accepteds: list[dict[int, dict[int, list[int]]]] = [{}]
 		ai_removals: list[dict[int, dict[int, list[int]]]] = [{}]
+		player_removals: list[dict[int, dict[int, list[int]]]] = [{}]
 		additions: list[int] = [] # Additions per turn
 		removals: list[int] = [] # Removals per turn
 		state: list[dict[int, dict[int, list[int]]]] = [] # Objects rep per turn
@@ -104,6 +107,12 @@ def extract_levels(path = data_path):
 								objects.pop(x)
 							if x in player_actions[turn].keys() and y in player_actions[turn][x].keys() and addition_index in player_actions[turn][x][y]:
 								remove_entry(player_actions, turn, x, y, addition_index)
+							else:
+								if not x in player_removals[turn]:
+									player_removals[turn][x] = {}
+								if not y in player_removals[turn][x]:
+									player_removals[turn][x][y] = []
+								player_removals[turn][x][y].append(addition_index)
 							if x in ai_actions[turn].keys() and y in ai_actions[turn][x].keys() and addition_index in ai_actions[turn][x][y]:
 								# Store the removal in the list of rejected AI suggestions
 								if not x in ai_removals[turn]:
@@ -150,6 +159,7 @@ def extract_levels(path = data_path):
 					player_actions.append({})
 					ai_actions.append({})
 					ai_removals.append({})
+					player_removals.append({})
 					ai_accepteds.append({})
 					turn += 1
 				elif "Starting Run" in line:
@@ -172,7 +182,8 @@ def extract_levels(path = data_path):
 			"player_actions": player_actions,
 			"ai_actions": ai_actions,
 			"ai_accepteds": ai_accepteds,
-			"ai_removals": ai_removals
+			"ai_removals": ai_removals,
+			"player_removals": player_removals
 		}
 
 	return levels
