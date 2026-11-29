@@ -392,6 +392,8 @@ def server_connection_handler(config: ServerConfig, socket, model, minimumIntera
 	actionMask = None
 	world = None
 	negatives = None
+	currMap = None
+	thisStartX = -1
 
 	'''
 	This is the cache that holds all the selection information for the running application. It is in the following format:
@@ -402,10 +404,10 @@ def server_connection_handler(config: ServerConfig, socket, model, minimumIntera
 	# WAIT FOR PROMPT
 
 	while 1:
-		if attempt_server_receive(conn, model, minimumInteractionConfidence, confidenceDelta, prevMap, prevAction, prevStartX, rejections, object_sizes, object_layers, selection_cache, fg_grid, bg_grid, actionMask, world, negatives) == False:
+		if attempt_server_receive(conn, model, minimumInteractionConfidence, confidenceDelta, prevMap, prevAction, prevStartX, rejections, object_sizes, object_layers, selection_cache, fg_grid, bg_grid, actionMask, world, negatives, currMap, thisStartX) == False:
 			break
 
-def attempt_server_receive(conn, model, minimumInteractionConfidence, confidenceDelta, prevMap, prevAction, prevStartX: int, rejections: list, object_sizes: dict, object_layers: dict, selection_cache: list, fg_grid: list, bg_grid: list, actionMask, world, negatives, reply: bool = True) -> bool | None:
+def attempt_server_receive(conn, model, minimumInteractionConfidence, confidenceDelta, prevMap, prevAction, prevStartX: int, rejections: list, object_sizes: dict, object_layers: dict, selection_cache: list, fg_grid: list, bg_grid: list, actionMask, world, negatives, currMap, thisStartX, reply: bool = True) -> bool | None:
 	try:
 		length = struct.unpack(">I", server_receive(4, conn))[0]  # 4 because that's how many bytes we set in godot
 		data = json.loads(server_receive(length, conn))
@@ -493,7 +495,7 @@ def attempt_server_receive(conn, model, minimumInteractionConfidence, confidence
 
 			# REPLY
 			if reply:
-				server_reply(conn, model, minimumInteractionConfidence, confidenceDelta, currMap, thisStartX, rejections, object_sizes, object_layers, fg_grid, bg_grid, actionMask, world, negatives)
+				server_reply(conn, model, minimumInteractionConfidence, confidenceDelta, prevMap, prevAction, prevStartX, rejections, object_sizes, object_layers, fg_grid, bg_grid, actionMask, world, negatives, currMap, thisStartX)
 			
 			return True
 	except ConnectionError as e:
@@ -508,7 +510,7 @@ def attempt_server_receive(conn, model, minimumInteractionConfidence, confidence
 	
 	return None
 
-def server_reply(conn, model, minimumInteractionConfidence, confidenceDelta, currMap, thisStartX: int, rejections: list, object_sizes: dict, object_layers: dict, fg_grid, bg_grid, actionMask, world, negatives, override_actions: dict[int, dict[int, list[int]]] | None = None):
+def server_reply(conn, model, minimumInteractionConfidence, confidenceDelta, prevMap, prevAction, prevStartX, rejections: list, object_sizes: dict, object_layers: dict, fg_grid, bg_grid, actionMask, world, negatives, currMap, thisStartX: int, override_actions: dict[int, dict[int, list[int]]] | None = None):
 	# TODO: Override actions
 	predY = model.predict(np.array([currMap]))
 	thisAction = GetEmptyMap(actions)

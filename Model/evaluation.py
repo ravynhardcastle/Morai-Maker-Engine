@@ -43,9 +43,11 @@ def main():
 	# Reset every turn
 	fg_grid = []
 	bg_grid = []
-	actionMask = None
+	action_mask = None
 	world = None
 	negatives = None
+	curr_map = None
+	this_start_x = -1
 
 	'''
 	This is the cache that holds all the selection information for the running application. It is in the following format:
@@ -55,11 +57,11 @@ def main():
 	# ————— END Caches ————— #
 
 	def server_send_actions(override_actions: dict[int, dict[int, list[int]]]):
-		server_reply(conn, model, minimumInteractionConfidence, confidenceDelta, prev_map, prev_action, prev_start_x, rejections, object_sizes, object_layers, selection_cache, fg_grid, bg_grid, actionMask, world, negatives, override_actions)
+		server_reply(conn, model, minimumInteractionConfidence, confidenceDelta, prev_map, prev_action, prev_start_x, rejections, object_sizes, object_layers, selection_cache, fg_grid, bg_grid, action_mask, world, negatives, curr_map, this_start_x, override_actions)
 
 	def server_receive() -> bool:
 		while True:
-			server_turn: bool | None = attempt_server_receive(conn, model, minimumInteractionConfidence, confidenceDelta, prev_map, prev_action, prev_start_x, rejections, object_sizes, object_layers, selection_cache, fg_grid, bg_grid, actionMask, world, negatives, False)
+			server_turn: bool | None = attempt_server_receive(conn, model, minimumInteractionConfidence, confidenceDelta, prev_map, prev_action, prev_start_x, rejections, object_sizes, object_layers, selection_cache, fg_grid, bg_grid, action_mask, world, negatives, curr_map, this_start_x,False)
 			if server_turn is None:
 				continue
 			if turn:

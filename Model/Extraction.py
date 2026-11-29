@@ -2,6 +2,7 @@
 
 from Pretraining import data_path # use the same ones from Pretraining.py
 from tile_config import allNames
+import copy
 # ————— END IMPORTS ————— #
 
 # ————— CONSTANTS ————— #
@@ -51,7 +52,28 @@ def extract_levels(path = data_path):
 		turn = 0
 		if len(content)>0 and "Start" in content[0]:
 			player_control = True
+			prev_line = None
+
+			def finalize_turn():
+				ai_accepteds[turn] = copy.deepcopy(ai_actions[turn])
+		
+				current_additions = 0
+				for x in ai_actions[turn].keys():
+					for y in ai_actions[turn][x]:
+						current_additions += len(ai_actions[turn][x][y])
+				additions.append(current_additions)
+		
+				current_removals = 0
+				for x in ai_removals[turn].keys():
+					for y in ai_removals[turn][x]:
+						current_removals += len(ai_removals[turn][x][y])
+						for removal in ai_removals[turn][x][y]:
+							remove_entry(ai_accepteds, turn, x, y, removal)
+				removals.append(current_removals)
+			
 			for line in content:
+				if line == prev_line: continue # sometimes theres a bug with double clicks I think
+				prev_line = line
 				if "Added" in line and " at " in line:
 					subline = line[6:]
 					at_start = subline.find(" at ")
@@ -85,20 +107,28 @@ def extract_levels(path = data_path):
 						else:
 							if not x in objects.keys():
 								objects[x] = {}
-							if not x in player_actions[turn].keys():
-								player_actions[turn][x] = {}
 							if not y in objects[x].keys():
 								objects[x][y] = []
+							objects[x][y].append(addition_index)
+
+							if not x in player_actions[turn].keys():
+								player_actions[turn][x] = {}
 							if not y in player_actions[turn][x].keys():
 								player_actions[turn][x][y] = []
 
-							objects[x][y].append(addition_index)
+							
 							player_actions[turn][x][y].append(addition_index)
 
 							if x in ai_removals[turn].keys() and y in ai_removals[turn][x].keys() and addition_index in ai_removals[turn][x][y]:
 								# Remove the removal since we're not removing it anymore (this makes sense)
 								remove_entry(ai_removals, turn, x, y, addition_index)
 					else:
+						if not x in objects.keys():
+							objects[x] = {}
+						if not y in objects[x].keys():
+							objects[x][y] = []
+						objects[x][y].append(addition_index)
+						
 						if not x in ai_actions[turn].keys():
 							ai_actions[turn][x] = {}
 						if not y in ai_actions[turn][x].keys():
@@ -106,33 +136,23 @@ def extract_levels(path = data_path):
 						ai_actions[turn][x][y].append(addition_index)
 				elif "Ended Turn" in line:
 					player_control = False
-					state.append(objects.copy())
+					state.append(copy.deepcopy(objects))
 					
-					ai_accepteds[turn] = ai_actions[turn].copy()
-					
-					current_additions = 0
-					for x in ai_actions[turn].keys():
-						for y in ai_actions[turn][x]:
-							current_additions += len(ai_actions[turn][x][y])
-					additions.append(current_additions)
-					
-					current_removals = 0
-					for x in ai_removals[turn].keys():
-						for y in ai_removals[turn][x]:
-							current_removals += len(ai_removals[turn][x][y])
-							for removal in ai_removals[turn][x][y]:
-								remove_entry(ai_accepteds, turn, x, y, removal)
-					removals.append(current_removals)
+					finalize_turn()
 					
 					player_actions.append({})
 					ai_actions.append({})
 					ai_removals.append({})
 					ai_accepteds.append({})
 					turn += 1
+				elif "Starting Run" in line:
+					state.append(copy.deepcopy(objects))
+					finalize_turn()
 				elif "Player Turn" in line:
 					player_control = True
 				elif "Study End" in line:
-					state.append(objects.copy())
+					state.append(copy.deepcopy(objects))
+				
 		
 		levels[file_name] = {
 			"final_level": objects,
