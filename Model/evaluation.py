@@ -6,6 +6,7 @@ import tensorflow as tf
 #tf.config.set_visible_devices([], 'GPU')
 for gpu in tf.config.list_physical_devices('GPU'):
 	tf.config.experimental.set_memory_growth(gpu, True) # Leave some memory for Godot
+from rich.progress import track
 # Personal File Imports
 from tile_config import allNames
 # ————— END IMPORTS ————— #
@@ -60,7 +61,7 @@ def main():
 		return False
 
 	print("Evaluations start")
-	for level_name in levels:
+	for level_name in track(levels, description="Evaluating levels..."):
 		#if level_name not in testNames: continue # Only evaluate the test set, enable this later
 		model.set_weights(initial_weights)
 		for variable in model.optimizer.variables:
