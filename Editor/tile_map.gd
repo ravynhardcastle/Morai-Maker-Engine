@@ -113,6 +113,7 @@ func _ready() -> void:
 	Game.receive_camera.connect(_on_receive_camera)
 	Game.end_turn.connect(_on_end_turn_button_pressed)
 	Game.clear.connect(clear)
+	Game.receive_selection.connect(finish_selection)
 
 func _physics_process(_delta: float) -> void:
 	# Highlight the tile / semantic object you're selecting
@@ -207,11 +208,11 @@ func _input(event: InputEvent) -> void:
 				delete_object(selected_object)
 		else:
 			if event is InputEventMouseButton:
+				if event.button_index != MOUSE_BUTTON_LEFT and event.button_index != MOUSE_BUTTON_RIGHT: return
 				selecting = false
 				if not event.is_pressed():
-					var new_selection: Dictionary[String, Variant] = {&"selection": make_selection_rect(selection_start, selection_end), &"positive": selection_positive}
-					selections.append(new_selection)
-					selecting_box.queue_redraw()
+					var rect: Rect2i = make_selection_rect(selection_start, selection_end)
+					finish_selection(Rect2i(rect.position / tile_size, rect.size / tile_size), selection_positive)
 			if not event.is_pressed():
 				return
 			if not selecting:
@@ -264,6 +265,41 @@ func _on_receive_removal(tile: StringName, coords: Vector2i):
 
 func _on_receive_camera(x: int):
 	camera.position.x = x * tile_size
+
+func finish_selection(rect: Rect2i, positive: bool, guess: bool = false) -> void:
+	# TODO: Make this UX better. Make confirming selections be a button that locks in what's currently selected
+	# Grow selection so we don't have anything partial in the selection
+	var grown: bool = true
+	while grown:
+		grown = false
+		for x in range(rect.position.x, rect.end.x):
+			for y in range(rect.position.y, rect.end.y):
+				if x < 0 or x >= grid_size.x or y < 0 or y >= grid_size.y: continue
+				for index in [occupied_fg_grid[x][y], occupied_bg_grid[x][y]]:
+					if index == -1: continue
+					var object: Dictionary = objects_list[index]
+					var object_size: Vector2i = Game.object_sizes[object.name]
+					var object_rect: Rect2i = Rect2i(object.coords.x, object.coords.y - object_size.y + 1, object_size.x, object_size.y)
+					if not rect.encloses(object_rect):
+						rect = rect.merge(object_rect)
+						grown = true
+
+	# Cache selection
+	var indexes: Array[int]
+	var objects: Array[Dictionary]
+	var empty: Array[Vector2i]
+	for x in range(rect.position.x, rect.end.x):
+		for y in range(rect.position.y, rect.end.y):
+			if x < 0 or x >= grid_size.x or y < 0 or y >= grid_size.y: continue
+			for index in [occupied_fg_grid[x][y], occupied_bg_grid[x][y]]:
+				if index != -1 and not indexes.has(index):
+					indexes.append(index)
+					objects.append(objects_list[index].duplicate())
+			if occupied_fg_grid[x][y] == -1 and occupied_bg_grid[x][y] == -1:
+				empty.append(Vector2i(x, y))
+
+	selections.append({&"selection": Rect2i(rect.position * tile_size, rect.size * tile_size), &"positive": positive, &"guess": guess, &"objects": objects, &"empty": empty})
+	selecting_box.queue_redraw()
 
 func make_selection_rect(_selection_start: Vector2i, _selection_end: Vector2i) -> Rect2i:
 	var offset: Vector2i = Vector2i(tile_size if _selection_end.x < 0 else 0, tile_size if _selection_end.y < 0 else 0)

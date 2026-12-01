@@ -39,7 +39,7 @@ class ServerState:
 	prevMap: list | None = None
 	prevAction: list | None = None
 	prevStartX: int = -1
-	rejections: list = field(default_factory=list) # HOLD ON TO ALL REJECTIONS. NEVER ADD AGAIN
+	rejections: set = field(default_factory=set) # HOLD ON TO ALL REJECTIONS. NEVER ADD AGAIN
 	
 	# ————— Caches ————— #
 	object_sizes: dict = field(default_factory=dict) # Initialize the cache
@@ -114,10 +114,22 @@ class Selection_Object:
 		object_actions = []
 		for object in self.objects:
 			# construct an "object" in the same syntax the RL agent will expect
-			object_actions.append({"coords": [origin_x + object["coords"][0], origin_y + object["coords"][1]],
-							   "layer": object["layer"],
-							   "name": object["name"]})
+			object_actions.append({"coords": (origin_x + object["coords"][0], origin_y + object["coords"][1]),
+								   "layer": object["layer"],
+								   "name": object["name"]})
 		return object_actions
+
+def server_add_selection(selection_cache, selection, sign):
+	# Check to see if this selection is already present within our cache
+	for select in selection_cache:
+		if select == selection:
+			#TODO we may also wanna consider resetting the strength if the sign flips
+			# so if its a negative selection and we set it positive, we now treat it as positive
+			select.strength += sign
+			return
+
+	selection.strength = sign
+	selection_cache.append(selection)
 def server_process_godot_selection(selection_data, selection_cache, objects_data, fg_data, bg_data):
 	'''
 	selection_data is a list of dicts in the format:
@@ -132,26 +144,17 @@ def server_process_godot_selection(selection_data, selection_cache, objects_data
 		return selection_cache
 
 	for selection_info in selection_data:
-		# obtain the selection and process it intop the custom class
-		selection, sign = obtain_selection(selection_info, objects_data, fg_data, bg_data)
-
-		# Check to see if this selection is already present within our cache
-		found_in_cache = False
-		for select in selection_cache:
-			if select == selection:
-				#TODO we may also wanna consider resetting the strength if the sign flips
-				# so if its a negative selection and we set it positive, we now treat it as positive
-				select.strength += sign
-				found_in_cache = True
-				break
-
-		if not found_in_cache:
-			selection.strength = sign
-			selection_cache.append(selection)
+		# obtain the selection and process it into the custom class
+		selection, sign = obtain_selection(selection_info)
+		# When guessing (from eval) we check to see if the negative selection is actually in the player's data
+		# And then don't do that cuz why would they say no to something they like
+		if selection_info.get("guess") and sign < 0 and appears_in(selection, objects_data, fg_data, bg_data):
+			continue
+		server_add_selection(selection_cache, selection, sign)
 	return selection_cache
-def obtain_selection(selection_info, objects_data, fg_data, bg_data):
+def obtain_selection(selection_info):
 	'''
-	Builds a Selection_Object
+	Builds a Selection_Object from what Godot recorded inside the selection when it was made
 
 	root position of the selection is the BOTTOM LEFT CORNER, RELATIVE TO 0,0 BEING THE BOTTOM LEFT CORNER
 	# (this is how other objects are stored in our data set)
@@ -161,48 +164,25 @@ def obtain_selection(selection_info, objects_data, fg_data, bg_data):
 	sel_x, sel_y = selection_info["position"]
 	width, height = selection_info["size"]
 	sign = 1 if selection_info["positive"] else -1
-	map_height = len(fg_data[0])
-	grid_x = sel_x
-	grid_y = (map_height - 1) - sel_y
-
-	# Collect the index of every object inside the selection (fg and bg)
-	object_indexes = set()
-	# Watch for empty stuff that we selected
-	empty_coords = []
-	for dx in range(width):
-		for dy in range(height):
-			x = grid_x + dx
-			y = grid_y + dy
-			# edge check
-			if x < 0 or x >= len(fg_data) or y < 0 or y >= len(fg_data[x]):
-				continue
-
-			# get the object
-			found = {fg_data[x][y], bg_data[x][y]} - {-1}
-
-			# either add it as empty or not
-			if found:
-				object_indexes |= found
-			else:
-				# nothing in fg or bg, so this cell is EMPTY
-				empty_coords.append([dx, height - 1 - dy])
 
 	# The root is the bottom left cell (sel_y is the top row, so go down height - 1)
 	root_x = sel_x
 	root_y = sel_y - height + 1
 
 	objects = []
-	for index in object_indexes:
-		if 0 <= index < len(objects_data) and objects_data[index].get("name"):
-			obj = objects_data[index]
-			objects.append({"coords": [obj["coords"][0] - root_x, obj["coords"][1] - root_y],
-							"layer": obj["layer"],
-							"name": obj["name"]})
+	for obj in selection_info["objects"]:
+		objects.append({"coords": (obj["coords"][0] - root_x, obj["coords"][1] - root_y),
+						"layer": obj["layer"],
+						"name": obj["name"]})
 	# EMPTY gets added at the end
-	for coords in empty_coords:
-		objects.append({"coords": coords, "layer": "fg", "name": "EMPTY"})
+	for x, y in selection_info["empty"]:
+		objects.append({"coords": (x - root_x, y - root_y), "layer": "fg", "name": "EMPTY"})
 
 	return Selection_Object((width, height), objects, (root_x, root_y)), sign
+def appears_in(selection, objects_data, fg_data, bg_data):
+	# Check if the thing we're looking for already exists somewhere
+	world = {(obj["name"], obj["layer"].lower(), obj["coords"][0], obj["coords"][1]) for obj in objects_data if obj.get("name") and "layer" in obj and "coords" in obj}
+	return any(would_complete_negative(name, layer, x, y, world, [selection], fg_data, bg_data) for name, layer, x, y in world)
 ### NEGATIVE SELECTIONS
 def would_complete_negative(name, layer, x, y_bottom, world, negatives, fg_grid, bg_grid):
 	'''
@@ -265,7 +245,7 @@ def server_process_godot_cache(cache_data):
 	for name in cache_data:
 		size = cache_data[name] # this is a string in format "(width,height)"
 		size = size.strip("()").split(",")
-		object_sizes[name] = [int(size[0]), int(size[1])]
+		object_sizes[name] = (int(size[0]), int(size[1]))
 	return object_sizes
 def GetEmptyMap(allNames, map_window_length:int = 40, map_window_height:int = 15):
 	emptyMap = []
@@ -505,7 +485,7 @@ def server_reply(conn, model, state: ServerState, override_actions: dict[int, di
 					server_suggestions.append({"coords": (godot_x, y), "name": allNames[z], "size": state.object_sizes.get(allNames[z]), "confidence": 1.0})
 					window_x = x - state.thisStartX
 					if is_ai and z < len(actions) - 1:
-						state.rejections.append([actions[z], x, y])
+						state.rejections.add((actions[z], x, y))
 						if 0 <= window_x < map_length and 0 <= y < map_height:
 							thisAction[window_x][y][z] = max(float(predY[0][window_x][y][z]), state.minimumInteractionConfidence + state.confidenceDelta)
 		server_send({"suggestions": server_suggestions}, conn)
@@ -525,7 +505,7 @@ def server_reply(conn, model, state: ServerState, override_actions: dict[int, di
 		for y in range(0, map_height):
 			for z in range(0, len(actions)):
 				if predY[0][x][y][z] > state.minimumInteractionConfidence and state.currMap[x][y][z] == 0 and len(sents) < 30 and state.actionMask[x][y][z]:
-					if not [actions[z], x + state.thisStartX, y] in state.rejections:
+					if not (actions[z], x + state.thisStartX, y) in state.rejections:
 						#conn.send(str(x) + "," + str(y) + "," + str(z) + "," + str(predY[0][x][y][z]) + "*") # Commenting out to try a different style
 
 						# ACTION MASKING, MAKE SURE WE NOTE THAT WE ARE CLAIMING SPACE
@@ -548,19 +528,19 @@ def server_reply(conn, model, state: ServerState, override_actions: dict[int, di
 
 						sents.append([x, y, z])
 						print("SENDING: " + str([actions[z], x + state.thisStartX, y, predY[0][x][y][z]]))
-						state.rejections.append([actions[z], x + state.thisStartX, y])
+						state.rejections.add((actions[z], x + state.thisStartX, y))
 						thisAction[x][y][z] = predY[0][x][y][z]
 						nothingSent = False
 				elif nothingSent:
 					if predY[0][x][y][z] > maxVal and state.currMap[x][y][z] == 0 and not z == len(actions) - 1 and state.actionMask[x][y][z]:
-						if not [actions[z], x + state.thisStartX, y] in state.rejections:
+						if not (actions[z], x + state.thisStartX, y) in state.rejections:
 							maxToSend = [x, y, z, predY[0][x][y][z]]
 							maxVal = predY[0][x][y][z]
 	# MUST DO SOMETHING
 	if nothingSent and len(maxToSend) > 0:
 		thisAction[maxToSend[0]][maxToSend[1]][maxToSend[2]] = state.minimumInteractionConfidence + state.confidenceDelta
 		sents.append([maxToSend[0], maxToSend[1], maxToSend[2]])
-		state.rejections.append([actions[maxToSend[2]], maxToSend[0] + state.thisStartX, maxToSend[1]])
+		state.rejections.add((actions[maxToSend[2]], maxToSend[0] + state.thisStartX, maxToSend[1]))
 		#conn.send(str(maxToSend[0]) + "," + str(maxToSend[1]) + "," + str(maxToSend[2]) + "," + str(maxToSend[3]) + "*") # since we are appending,
 		# at the above line, we dont need to send this individually
 		print("FAILURE CASE: " + str([actions[maxToSend[2]], maxToSend[0], maxToSend[1], maxToSend[3]]))

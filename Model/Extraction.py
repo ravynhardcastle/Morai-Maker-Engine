@@ -7,11 +7,7 @@ import copy
 # ————— CONSTANTS ————— #
 # data 1
 data_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "Log Data"
-testNames = ['0215', '1206', '2114', '2005', '1204', '2101', '2001', '1200', '1002', '1203', '0103']
-# data 2
-# These are just gonna be added to the other path
-#data_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "Log Data 2"
-#testNames = ['3310'] # NOTE, THESE DONT HAVE THE FINAL SCORES ASSOCIATED WITH THEM
+testNames = ['0215', '1206', '2114', '2005', '1204', '2101', '2001', '1200', '1002', '1203', '0103', '3310']
 
 scores_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "totalResults.csv"
 # ————— END CONSTANTS ————— #
@@ -216,7 +212,7 @@ def remove_entry(curr_list: list[dict[int, dict[int, list[int]]]], turn: int, x:
 	if len(curr_list[turn][x]) == 0:
 		curr_list[turn].pop(x)
 
-def find_bottom_left(objects: dict[int, dict[int, list[int]]], x: int, y: int, index: int):
+def find_bottom_left(objects: dict[int, dict[int, list[int]]], x: int, y: int, index: int) -> tuple[int, int]:
 	width, height = tile_sizes.get(allNames[index], (1, 1))
 	for dx in range(width):
 		for dy in range(height):

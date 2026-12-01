@@ -18,6 +18,7 @@ var fg_objects: Array[StringName] # List of objects that are in the foreground
 signal receive_suggestion(tile: StringName, coords: Vector2i)
 signal receive_removal(tile: StringName, coords: Vector2i)
 signal receive_camera(x: int)
+signal receive_selection(rect: Rect2i, positive: bool, guess: bool) # Guess is whether or not it's sent from eval
 var last_suggestion: Array[Dictionary] # Most recent suggestion given
 
 signal end_turn
@@ -85,6 +86,9 @@ func _process(_delta: float) -> void:
 		
 		var clear_python = data.get("clear")
 		if clear_python: clear.emit()
+
+		var selections_python = data.get("selections")
+		if selections_python: _on_receive_selections(selections_python)
 	else:
 		print("[Client] Failed to read server sent data")
 		
@@ -101,7 +105,7 @@ func _on_receive_suggestion(suggestion: Array) -> void:
 		"name" : str, the name of the suggestion (from allNames / cache. w/e we end up sticking with)
 		"size" : (int, int), (width, height), the size of the tile from the cache... we prolly dont need to send this but yeah
 	'''
-	# is it fully correct.bjects_list[suggest.object_index].name == suggest... I was tired and didnt test everything, but for now lets just assume working untill proven otherwise ( ͡° ͜ʖ ͡°)
+	# is it fully correct.objects_list[suggest.object_index].name == suggest... I was tired and didnt test everything, but for now lets just assume working until proven otherwise ( ͡° ͜ʖ ͡°)
 	# if its helpful, I was thinking this could also send if its a fg or bg suggestion, just to make that very obvious
 	print("[Client] We received a suggestion from the server")
 	print(suggestion)
@@ -118,7 +122,11 @@ func _on_receive_removal(removal: Array) -> void:
 		var coords: Vector2i = Vector2i(remove.coords[0], grid_size.y - 1 - remove.coords[1])
 		receive_removal.emit(tile, coords)
 
-
+func _on_receive_selections(selections: Array) -> void:
+	for selection: Dictionary in selections:
+		# Flip y-axis for reason said below
+		var rect: Rect2i = Rect2i(int(selection.position[0]), grid_size.y - 1 - int(selection.position[1]), int(selection.size[0]), int(selection.size[1]))
+		receive_selection.emit(rect, selection.positive, selection.get("guess", false))
 		
 func send_state(objects_list: Array[Dictionary], occupied_fg_grid: Array[Array], occupied_bg_grid: Array[Array], selections_list: Array[Dictionary], camera_position: int) -> void: # info in tile_map.gd
 	print("Sending game state to python server for calculation")
@@ -146,6 +154,10 @@ func send_state(objects_list: Array[Dictionary], occupied_fg_grid: Array[Array],
 		new["size"] = [floori(rect.size.x as float / tile_size), floori(rect.size.y as float/tile_size)]
 		new["position"] = [floori(rect.position.x as float/tile_size), grid_size.y - 1 - floori(rect.position.y as float/tile_size)]
 		new["positive"] = selection[&"positive"] # true or false
+		new["guess"] = selection[&"guess"]
+		# Check the cached stuff inside the selection
+		new["objects"] = selection[&"objects"].map(func(object): return {"name": object.name, "coords": [object.coords.x, grid_size.y - 1 - object.coords.y], "layer": object.layer})
+		new["empty"] = selection[&"empty"].map(func(cell): return [cell.x, grid_size.y - 1 - cell.y])
 		selections.append(new)
 		
 	print(selections)

@@ -1,25 +1,30 @@
 # ————— IMPORTS ————— #
+import numpy as np
 
-from Extraction import extract_levels, testNames
+from Extraction import extract_levels
 from Server import server_create_model, ServerConfig, ServerState, server_create_socket, server_send, init_server, attempt_server_receive, server_reply, map_length
 import tensorflow as tf
 #tf.config.set_visible_devices([], 'GPU')
 for gpu in tf.config.list_physical_devices('GPU'):
 	tf.config.experimental.set_memory_growth(gpu, True) # Leave some memory for Godot
 from rich.progress import track
+from sklearn.cluster import DBSCAN
 # Personal File Imports
-from tile_config import allNames
+from tile_config import allNames, tile_sizes
 # ————— END IMPORTS ————— #
 
 # ————— CONSTANTS ————— #
-level_width = 100
+LEVEL_WIDTH = 100
+MIN_CLUSTER_SIZE = 4 # How many objects are in one cluster
+MAX_GAP = 1 # How many blocks away can blocks be from eachother but still count
+SELECTION_MARGIN = 1 # How many cells of context are added around a selection
 # ————— END CONSTANTS ————— #
 
 def pick_camera(ai_actions: dict[int, dict[int, list[int]]], previous_camera: int) -> int:
 	# Guesses what the camera position should be by checking the most likely spot based on objects placed
 	best_camera = previous_camera
 	best_count = -1
-	for camera in range(0, level_width - map_length + 1):
+	for camera in range(0, LEVEL_WIDTH - map_length + 1):
 		count = 0
 		for x in ai_actions:
 			if camera <= x < camera + map_length:
@@ -60,6 +65,49 @@ def main():
 		print("Server turn somehow interrupted?")
 		return False
 
+	def make_selections(objects: dict[int, dict[int, list[int]]], positive: bool) -> list[dict]:
+		# One box per cluster, in the same format Godot sends selections
+		selections: list[dict] = []
+		if len(objects) == 0: return selections
+
+		# Very similar to making the occupied grids in Godot
+		points: list[tuple[int, int]] = []
+		owners: list[tuple[int, int, int]] = []
+		for x in objects:
+			for y in objects[x]:
+				for obj in objects[x][y]:
+					width, height = server_state.object_sizes.get(allNames[obj], (1, 1))
+					left = x + 1 if allNames[obj] == "Flag" else x
+					for dx in range(width):
+						for dy in range(height):
+							points.append((left + dx, y + dy))
+							owners.append((left, y, obj))
+
+		if (len(set(owners))) < MIN_CLUSTER_SIZE:
+			return selections
+
+		# cluster with a density scan
+		labels = DBSCAN(eps=MAX_GAP, min_samples=1, metric="chebyshev").fit_predict(np.array(points))
+		cluster_cells: dict[int, set[tuple[int, int]]] = {}
+		cluster_owners: dict[int, set[tuple[int, int, int]]] = {}
+		for i, label in enumerate(labels):
+			if label not in cluster_cells:
+				cluster_cells[label] = set()
+			cluster_cells[label].add(points[i])
+			if label not in cluster_owners:
+				cluster_owners[label] = set()
+			cluster_owners[label].add(owners[i])
+
+		for label in cluster_cells:
+			# Add a margin so that we can see context of the selection, maybe not necessary
+			if len(cluster_owners[label]) >= MIN_CLUSTER_SIZE:
+				min_x = min(cell[0] for cell in cluster_cells[label]) - SELECTION_MARGIN
+				min_y = min(cell[1] for cell in cluster_cells[label]) - SELECTION_MARGIN
+				max_x = max(cell[0] for cell in cluster_cells[label]) + SELECTION_MARGIN
+				max_y = max(cell[1] for cell in cluster_cells[label]) + SELECTION_MARGIN
+				selections.append({"position": [min_x, max_y], "size": [max_x - min_x + 1, max_y - min_y + 1], "positive": positive, "guess": True})
+		return selections
+
 	print("Evaluations start")
 	for level_name in track(levels, description="Evaluating levels..."):
 		#if level_name not in testNames: continue # Only evaluate the test set, enable this later
@@ -86,8 +134,10 @@ def main():
 			ai_accepteds: dict[int, dict[int, list[int]]] = level["ai_accepteds"][turn]
 			ai_removals: dict[int, dict[int, list[int]]] = level["ai_removals"][turn]
 			player_removals: dict[int, dict[int, list[int]]] = level["player_removals"][turn]
+
 			if turn > 0:
 				server_send_actions(ai_actions, True)
+				server_send({"selections": make_selections(ai_removals, False) + make_selections(ai_accepteds, True)}, conn)
 
 			server_send({"remove": [{"name": allNames[z], "coords": (x + 1 if allNames[z] == "Flag" else x, y)} for x in player_removals for y in player_removals[x] for z in player_removals[x][y]]}, conn)
 
