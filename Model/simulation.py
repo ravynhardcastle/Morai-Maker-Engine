@@ -10,9 +10,6 @@ from pathlib import Path
 from Extraction import extract_levels, data_path, testNames
 from Server import server_create_model, ServerConfig, ServerState, server_create_socket, server_send, init_server, attempt_server_receive, server_reply, map_length, map_height, server_get_suggestions
 import tensorflow as tf
-#tf.config.set_visible_devices([], 'GPU')
-for gpu in tf.config.list_physical_devices('GPU'):
-	tf.config.experimental.set_memory_growth(gpu, True) # Leave some memory for Godot
 from rich.progress import track
 from sklearn.cluster import DBSCAN
 # Personal File Imports

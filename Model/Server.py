@@ -12,8 +12,9 @@ import numpy as np
 import tensorflow as tf
 from tensorflow.keras import layers, models, optimizers
 
+#tf.config.set_visible_devices([], 'GPU')
 for gpu in tf.config.list_physical_devices('GPU'):
-	tf.config.experimental.set_memory_growth(gpu, True)  # Leave some memory for Godot
+	tf.config.set_logical_device_configuration(gpu, [tf.config.LogicalDeviceConfiguration(memory_limit=16000)])  # Leave some memory for Godot
 
 # Personal File Imports
 from MegaObjects import MegaObjectConfig, MegaObject_get_presence, MegaObject_sync_slots, MegaObject_seed
@@ -29,8 +30,9 @@ class ServerConfig:
 	TCP_IP: str = '127.0.0.1' #localhost' (yeah this could stay local host, im just hard coding this for now)
 	TCP_PORT: int = 8039
 MODEL_PATH = Path(__file__).resolve().parent / "Server.weights.h5"
-minimumInteractionConfidence = 0.0001  # trying something lower than 0.01
+minimumInteractionConfidence = 0.01
 confidenceDelta = 0.001
+only_use_seen_tiles = False
 map_length = 40  # Left to right
 map_height = 15  # Top to bottom
 
@@ -290,7 +292,7 @@ def server_get_action_mask(fg_grid, bg_grid, object_sizes, object_layers, seen_t
 		for y in range(map_height):
 			for z in range(len(actions)):
 				tile = actions[z]
-				if tile not in object_sizes or tile not in object_layers or tile not in seen_tiles:
+				if tile not in object_sizes or tile not in object_layers or (only_use_seen_tiles and tile not in seen_tiles):
 					continue
 				fg = object_layers[tile] == "fg"
 				occupied_grid = fg_grid if fg else bg_grid
@@ -332,7 +334,7 @@ def server_check_megaobject_placement(sel, root, fg_grid, bg_grid, object_sizes,
 		if world is not None and (name, layer, abs_x, abs_y) in world:
 			continue
 		# make sure its a valid tile
-		if name not in object_sizes or name not in seen_tiles:
+		if name not in object_sizes or (only_use_seen_tiles and name not in seen_tiles):
 			return None
 		# Pick the grid
 		grid = fg_grid if layer == "fg" else bg_grid
@@ -404,13 +406,13 @@ def server_pick_megaobject(state, predY):
 
 
 # region Model Creation & Server Setup
-def server_build_model(learning_rate=0.0005, conv_filters=(4, 8, 16), kernel_sizes=(4, 3, 3), activation='leaky_relu',n_actions=None):
+def server_build_model(learning_rate=0.004, conv_filters=(8, 16, 32), kernel_sizes=(4, 3, 3), activation=lambda x: tf.keras.activations.leaky_relu(x, negative_slope=0.1),n_actions=None):
 	if n_actions is None:
 		n_actions = len(actions)
 	network_inputs = layers.Input(shape=(40, 15, len(allNames)))
 	conv = network_inputs
 	for filters, kernel in zip(conv_filters, kernel_sizes):
-		conv = layers.Conv2D(filters=filters, kernel_size=kernel, activation=activation)(conv)
+		conv = layers.Conv2D(filters=filters, kernel_size=kernel, padding='same', activation=activation)(conv)
 	flatten_layer = layers.Flatten()(conv)
 	fc = layers.Dense(40 * 15 * n_actions, activation=activation)(flatten_layer)
 	network_output = layers.Reshape((40, 15, n_actions))(fc)
@@ -443,12 +445,25 @@ def server_extend_model(old_model, n_old, n_new):
 			new_l.set_weights([nk.reshape(k.shape[0], -1), nb.reshape(-1)])
 		else:
 			new_l.set_weights(w)
+	# Adam's state from pretraining
+	new_model.optimizer.build(new_model.trainable_variables)
+	for old_v, new_v in zip(old_model.optimizer.variables, new_model.optimizer.variables):
+		value = old_v.numpy()
+		if value.shape != tuple(new_v.shape):
+			value = value.reshape(*value.shape[:-1], map_length, map_height, n_old)
+			padded = np.zeros((*value.shape[:-1], n_new), np.float32)
+			padded[..., :n_old] = value
+			value = padded.reshape(*padded.shape[:-3], -1)
+		new_v.assign(value)
 	return new_model
 
 def server_create_model(force_retrain: bool = False):
 	if force_retrain:
 		print("[Server] Force retrain is set to true. if this is an accident change it in main()")
-	model = server_build_model()
+	with tf.device("/CPU:0"):
+		model = server_build_model()
+		# Adam's state from pretraining
+		model.optimizer.build(model.trainable_variables)
 	try:
 		# try to load the model if we have one
 		if MODEL_PATH.exists() and (not force_retrain):
