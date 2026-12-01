@@ -36,7 +36,10 @@ Dictionary of x (int): Dictionary of...
 def main():
 	print(extract_levels())
 
-def extract_levels(path = data_path):
+def extract_levels(path = data_path, split: list[str] | None = None):
+	if split is None:
+		# If you don't specify a split, it does all of them
+		split = []
 	levels = {}
 	for file_name in path.glob('*/*.txt'):
 		content = []
@@ -45,6 +48,7 @@ def extract_levels(path = data_path):
 		if len(content) == 0: continue
 		if not "Start" in content[0]: continue
 		level_name = file_name.relative_to(path)
+		if len(split) > 0 and level_name.stem.split("-")[0] not in split: continue
 		levels[level_name] = {}
 		content = [x.strip() for x in content]
 		objects: dict[int, dict[int, list[int]]] = {} # Always the most recent rep of level

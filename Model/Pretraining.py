@@ -15,7 +15,7 @@ from tqdm.keras import TqdmCallback
 # Personal File Imports
 from tile_config import allNames, actions
 from Server import server_build_model, MODEL_PATH
-from Extraction import extract_levels, data_path, testNames, scores_path
+from Extraction import extract_levels, testNames, scores_path
 #endregion
 # ————— END IMPORTS ————— #
 
@@ -62,7 +62,7 @@ def load_training_examples_by_player(finalScores):
 	gamma = 0.1
 	SARSAS = [] # lowkey im still trying to figure out what this word is
 	trainingExamplesByPlayer = {}
-	levels = extract_levels()
+	levels = extract_levels() # Don't specify anything so that it'll grab every level, we filter out testNames later
 	for file_name in levels:
 		level = levels[file_name]
 		thisSequence = []
@@ -76,8 +76,6 @@ def load_training_examples_by_player(finalScores):
 
 		if len(thisSequence) > 0:
 			# Determine training values
-			#splits = str(file_name).split("/")
-			#splits2 = splits[-1].split(".")
 			playerID = file_name.stem
 			thisScore = 0
 			if playerID in finalScores.keys():
@@ -154,7 +152,6 @@ def create_training_test_split(trainingExamplesByPlayer):
 	'''
 	finalTrainingSet = []
 	finalTestingSet = []
-	totalTestNumber = int(len(trainingExamplesByPlayer.keys()) * 0.2) #Train: 880, Test: 176
 	for key in trainingExamplesByPlayer.keys():
 		if not key in testNames:
 			for xy in trainingExamplesByPlayer[key]:

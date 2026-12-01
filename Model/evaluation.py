@@ -4,7 +4,7 @@ import json
 import numpy as np
 from pathlib import Path
 
-from Extraction import extract_levels
+from Extraction import extract_levels, data_path, testNames
 from Server import server_create_model, ServerConfig, ServerState, server_create_socket, server_send, init_server, attempt_server_receive, server_reply, map_length, map_height, server_get_suggestions
 import tensorflow as tf
 #tf.config.set_visible_devices([], 'GPU')
@@ -43,7 +43,7 @@ def pick_camera(ai_actions: dict[int, dict[int, list[int]]], previous_camera: in
 	return best_camera
 
 def main():
-	levels = extract_levels() # TODO: specify data path for testing set seperate from training set. For now we're just doing it all
+	levels = extract_levels(data_path, testNames) # Only extract the test levels
 
 	config = ServerConfig()
 	model = server_create_model()
@@ -120,7 +120,6 @@ def main():
 	records = open(RECORD_PATH, "w", buffering=1)
 	print("Evaluations start")
 	for level_name in track(levels, description="Evaluating levels..."):
-		#if level_name not in testNames: continue # Only evaluate the test set, enable this later
 		model.set_weights(initial_weights)
 		for variable in model.optimizer.variables:
 			variable.assign(tf.zeros_like(variable))
