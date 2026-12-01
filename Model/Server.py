@@ -5,18 +5,14 @@
 # ————— IMPORTS ————— #
 #region Imports
 import json
-import socket, csv, time, struct
-from dataclasses import dataclass, field
-import numpy as np
+import socket, struct
 from pathlib import Path
 import tensorflow as tf
 
 for gpu in tf.config.list_physical_devices('GPU'):
 	tf.config.experimental.set_memory_growth(gpu, True)  # Leave some memory for Godot
 
-from tensorflow.keras import layers, models, optimizers  # NGL these are shown as errors despite working so.. I just ignore that
 # Personal File Imports
-from tile_config import allNames, actions
 from MegaObjects import *
 #endregion
 # ————— END IMPORTS ————— #

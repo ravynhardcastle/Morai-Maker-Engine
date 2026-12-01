@@ -1,6 +1,8 @@
 # ————— IMPORTS ————— #
 import copy
 import json
+from time import sleep
+
 import numpy as np
 from pathlib import Path
 
@@ -73,7 +75,6 @@ def main():
 		return False
 
 	def make_selections(objects: dict[int, dict[int, list[int]]], positive: bool) -> list[dict]:
-		# One box per cluster, in the same format Godot sends selections
 		selections: list[dict] = []
 		if len(objects) == 0: return selections
 
@@ -159,6 +160,7 @@ def main():
 
 			next_ai_actions = level["ai_actions"][turn + 1] if turn + 1 < len(level["ai_actions"]) else {}
 			camera = pick_camera(next_ai_actions, camera)
+			#sleep(1) # Uncomment for demonstration
 			server_send({"camera": camera}, conn)
 			server_send({"end_turn": True}, conn)
 
