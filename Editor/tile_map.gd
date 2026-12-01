@@ -114,6 +114,7 @@ func _ready() -> void:
 	Game.end_turn.connect(_on_end_turn_button_pressed)
 	Game.clear.connect(clear)
 	Game.receive_selection.connect(finish_selection)
+	Game.receive_clear_selections.connect(clear_selections)
 
 func _physics_process(_delta: float) -> void:
 	# Highlight the tile / semantic object you're selecting
@@ -243,8 +244,7 @@ func _on_camera_selection_sprite_draw() -> void:
 func _on_end_turn_button_pressed() -> void:
 	Game.send_state(objects_list, occupied_fg_grid, occupied_bg_grid, selections, round(camera.position.x / tile_size))
 	# Reset selection every turn, it gets saved into python regardless
-	selections = []
-	selecting_box.queue_redraw()
+	clear_selections()
 
 func _on_selection_highlight_draw() -> void:
 	selection_highlight.draw_rect(select_rect, Color.WHITE, true)
@@ -265,6 +265,10 @@ func _on_receive_removal(tile: StringName, coords: Vector2i):
 
 func _on_receive_camera(x: int):
 	camera.position.x = x * tile_size
+
+func clear_selections() -> void:
+	selections = []
+	selecting_box.queue_redraw()
 
 func finish_selection(rect: Rect2i, positive: bool, guess: bool = false) -> void:
 	# TODO: Make this UX better. Make confirming selections be a button that locks in what's currently selected

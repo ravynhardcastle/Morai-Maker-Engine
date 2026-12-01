@@ -3,6 +3,7 @@ import copy
 import json
 from time import sleep
 
+import argparse
 import numpy as np
 from pathlib import Path
 
@@ -23,7 +24,6 @@ LEVEL_WIDTH = 100
 MIN_CLUSTER_SIZE = 4 # How many objects are in one cluster
 MAX_GAP = 1 # How many blocks away can blocks be from eachother but still count
 SELECTION_MARGIN = 1 # How many cells of context are added around a selection
-RECORD_PATH = Path(__file__).resolve().parent / "model_suggestions.jsonl"
 # ————— END CONSTANTS ————— #
 
 def to_list(objects: dict[int, dict[int, list[int]]]) -> list[dict]:
@@ -45,7 +45,19 @@ def pick_camera(ai_actions: dict[int, dict[int, list[int]]], previous_camera: in
 	return best_camera
 
 def main():
-	levels = extract_levels(data_path, testNames) # Only extract the test levels
+	parser = argparse.ArgumentParser(description="Simulates Morai Maker data and records outputs and model suggestions")
+	parser.add_argument("-o", "--output", required=False, help="Output log file name", default="")
+	parser.add_argument("-ns", "--no_selections", help="If selections are ignored", action="store_true")
+	parser.add_argument("-u", "--users", nargs='+', required=False, help="List of user IDs to be simulated", default=testNames)
+	parser.add_argument("--slow", required=False, help="Whether or not to slow down between actions", action="store_true")
+	args = parser.parse_args()
+	
+	if args.no_selections:
+		print("Selections disabled")
+
+	record_path = Path(__file__).resolve().parent / (args.output + ".jsonl")
+	
+	levels = extract_levels(data_path, args.users) # Only extract the test levels or specified levels
 
 	config = ServerConfig()
 	model = server_create_model()
@@ -118,7 +130,7 @@ def main():
 				selections.append({"position": [min_x, max_y], "size": [max_x - min_x + 1, max_y - min_y + 1], "positive": positive, "guess": True})
 		return selections
 
-	records = open(RECORD_PATH, "w", buffering=1)
+	records = open(record_path, "w", buffering=1) if args.output != "" else None
 	print("Evaluations start")
 	for level_name in track(levels, description="Evaluating levels..."):
 		model.set_weights(initial_weights)
@@ -147,20 +159,38 @@ def main():
 
 			if turn > 0:
 				model_suggestions, _ = server_get_suggestions(model, copy.deepcopy(server_state))
-				records.write(json.dumps({"level": str(level_name), "turn": turn, "camera": server_state.thisStartX,
+				if args.output != "":
+					records.write(json.dumps({"level": str(level_name), "turn": turn, "camera": server_state.thisStartX,
 										  "model": model_suggestions, "ai": to_list(ai_actions), "ai_accepted": to_list(ai_accepteds), "ai_removed": to_list(ai_removals),
 										  "player_added": to_list(player_actions), "player_removed": to_list(player_removals), "final_level": to_list(final_level)}) + "\n")
 				server_send_actions(ai_actions, True)
-				server_send({"selections": make_selections(ai_removals, False) + make_selections(ai_accepteds, True)}, conn)
-
+				print("AI")
+				if args.slow:
+					sleep(1)
+				if not args.no_selections:
+					server_send({"selections": make_selections(ai_removals, False) + make_selections(ai_accepteds, True)}, conn)
+				print("Selections")
+				if args.slow:
+					sleep(1)
+				
 			server_send({"remove": to_list(player_removals)}, conn)
+			print("Remove")
+			if args.slow:
+				sleep(1)
+			
+			if args.slow:
+				server_send({"clear_selections": True}, conn)
 
 			# player action
 			server_send_actions(player_actions, False)
+			print("Player")
+			sleep(1)
 
 			next_ai_actions = level["ai_actions"][turn + 1] if turn + 1 < len(level["ai_actions"]) else {}
 			camera = pick_camera(next_ai_actions, camera)
-			#sleep(1) # Uncomment for demonstration
+			print("Camera")
+			if args.slow:
+				sleep(0.5)
 			server_send({"camera": camera}, conn)
 			server_send({"end_turn": True}, conn)
 

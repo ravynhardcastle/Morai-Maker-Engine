@@ -19,6 +19,7 @@ signal receive_suggestion(tile: StringName, coords: Vector2i)
 signal receive_removal(tile: StringName, coords: Vector2i)
 signal receive_camera(x: int)
 signal receive_selection(rect: Rect2i, positive: bool, guess: bool) # Guess is whether or not it's sent from eval
+signal receive_clear_selections
 var last_suggestion: Array[Dictionary] # Most recent suggestion given
 
 signal end_turn
@@ -89,6 +90,9 @@ func _process(_delta: float) -> void:
 
 		var selections_python = data.get("selections")
 		if selections_python: _on_receive_selections(selections_python)
+		
+		var clear_selections = data.get("clear_selections")
+		if clear_selections: receive_clear_selections.emit()
 	else:
 		print("[Client] Failed to read server sent data")
 		
