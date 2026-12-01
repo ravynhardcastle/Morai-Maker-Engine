@@ -1,4 +1,4 @@
-'''
+"""
 Gameplan notes for this:
 This setup uses ONLY positive selections (as negative selections are treated like an action mask)
 Positive Selections are going to be treated like a "Mega tile" which will place all its corresponding actions.
@@ -16,11 +16,11 @@ We need to make sure we are correctly updating and adding to our list whenever w
 We also need to train the model, so to do that we are gonna "remove" the mega option from the world, and then from that state,
  run a few epochs with that action, and pass in a fake hard coded score for it to look desierable to the model.
  that way the model has the ability to learn off some of it.
-'''
+"""
 # ————— IMPORTS ————— #
 # General Imports
-from dataclasses import dataclass, field
-from tensorflow.keras import layers, models, optimizers
+from dataclasses import dataclass
+from tensorflow.keras import layers
 import numpy as np
 # Personal File Imports
 from tile_config import allNames, actions
@@ -47,9 +47,9 @@ class MegaObjectConfig:
 # ————— MEGA OBJECT FUNCTIONS ————— #
 #region Mega Objects
 def MegaObject_reset_slot_weights(model, slot, map_length=40, map_height=15):
-	'''
+	"""
 	Re-initializes the weights for a specific action slot
-	'''
+	"""
 	#Grab the final Dense layer
 	dense = [l for l in model.layers if isinstance(l, layers.Dense)][-1]
 	k, b = dense.get_weights()
@@ -70,9 +70,9 @@ def MegaObject_reset_slot_weights(model, slot, map_length=40, map_height=15):
 	# Reshape back and apply to the layer
 	dense.set_weights([k.reshape(in_features, -1), b.reshape(-1)])
 def MegaObject_sync_slots(state, model):
-	'''
-	Updates the avaliable slots
-	'''
+	"""
+	Updates the available slots
+	"""
 	# Get the IDs of all of the slots that current posses something (i.e. not None)
 	assigned = {id(s) for s in state.MegaObjects_slots if s is not None}
 	# loop through all the cache

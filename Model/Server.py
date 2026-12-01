@@ -4,16 +4,20 @@
 
 # ————— IMPORTS ————— #
 #region Imports
+from dataclasses import dataclass, field
 import json
 import socket, struct
 from pathlib import Path
+import numpy as np
 import tensorflow as tf
+from tensorflow.keras import layers, models, optimizers
 
 for gpu in tf.config.list_physical_devices('GPU'):
 	tf.config.experimental.set_memory_growth(gpu, True)  # Leave some memory for Godot
 
 # Personal File Imports
-from MegaObjects import *
+from MegaObjects import MegaObjectConfig, MegaObject_get_presence, MegaObject_sync_slots, MegaObject_seed
+from tile_config import allNames, actions
 #endregion
 # ————— END IMPORTS ————— #
 
@@ -62,10 +66,10 @@ class ServerState:
 # ————— Networking Functions ————— #
 # region Networking Functions
 # Used to receive information from the Godot client.
-def server_receive(bytes, conn):  # This is for the 4 bytes that tell us how many bytes we're about to receive
+def server_receive(_bytes, conn):  # This is for the 4 bytes that tell us how many bytes we're about to receive
 	buffer = b""
-	while len(buffer) < bytes:
-		data = conn.recv(bytes - len(buffer))
+	while len(buffer) < _bytes:
+		data = conn.recv(_bytes - len(buffer))
 		# adding a check to make sure we dont et stuck if the client disconnects
 		if not data:
 			raise ConnectionError("Connection closed by the client.")
@@ -73,15 +77,15 @@ def server_receive(bytes, conn):  # This is for the 4 bytes that tell us how man
 	return buffer
 # Used to send information to the Godot client.
 def server_send(data: dict, connection):
-	'''
+	"""
 	This is setup to send some dict of data to the client, referencing Godot code
-	'''
+	"""
 	print(f"[Server] Sending data to Godot: {data}")
 	print("[Server] ——————————————————————————————")
 	json_str = json.dumps(data)
-	bytes = json_str.encode('utf-8')
-	prefix = struct.pack(">I", len(bytes))
-	connection.sendall(prefix + bytes)
+	_bytes = json_str.encode('utf-8')
+	prefix = struct.pack(">I", len(_bytes))
+	connection.sendall(prefix + _bytes)
 # endregion
 # ————— END Networking Functions ————— #
 
@@ -89,9 +93,9 @@ def server_send(data: dict, connection):
 # ————— New Implementation ————— #
 #region Selections
 class Selection_Object:
-	'''
+	"""
 	Class that holds the selection information
-	'''
+	"""
 	def __init__(self, size, objects, root_position=None):
 		self.name = ""# This is whatever "name" this selection (tile) will be called
 		self.strength = 0 # this is how much the user likes this selection. high is good, low is bad
@@ -99,7 +103,7 @@ class Selection_Object:
 		self.objects = objects # the list of "objects" or "actions" that when done will create the selection
 		self.root_position = tuple(root_position) if root_position is not None else None # the position of the BOTTOM LEFT CORNER of the selection, with (x,y) also from the bottom left
 
-	def __eq__(self, other):
+	def __eq__(self, other: object):
 		if not isinstance(other, Selection_Object):
 			return False
 		return self.size == other.size and self.objects == other.objects
@@ -114,9 +118,9 @@ class Selection_Object:
 		if given a starting point, this will provide all the "objects" or "actions" that will rebuild the selection
 		'''
 		object_actions = []
-		for object in self.objects:
+		for obj in self.objects:
 			# construct an "object" in the same syntax the RL agent will expect
-			object_actions.append({"coords": (origin_x + object["coords"][0], origin_y + object["coords"][1]),"layer": object["layer"],"name": object["name"]})
+			object_actions.append({"coords": (origin_x + obj["coords"][0], origin_y + obj["coords"][1]),"layer": obj["layer"],"name": obj["name"]})
 		return object_actions
 
 def server_add_selection(selection_cache, selection, sign):
@@ -131,14 +135,14 @@ def server_add_selection(selection_cache, selection, sign):
 	selection.strength = sign
 	selection_cache.append(selection)
 def server_process_godot_selection(selection_data, selection_cache, objects_data, fg_data, bg_data):
-	'''
+	"""
 	selection_data is a list of dicts in the format:
 	List<{'position': [x, y], # THE TOP LEFT OF THE SELECTION, BUT THE GIVEN POSITION IS RELATIVE TO 0,0 BEING THE BOTTOM LEFT CORNER
 	      'positive': bool,
 	       'size': [width, height]}
 
 	Each selection is turned into a Selection_Object and saved in selection_cache
-	'''
+	"""
 	# if we ever just don't send selection data, we will return the old selection_cache
 	if not selection_data:
 		return selection_cache
@@ -153,12 +157,12 @@ def server_process_godot_selection(selection_data, selection_cache, objects_data
 		server_add_selection(selection_cache, selection, sign)
 	return selection_cache
 def obtain_selection(selection_info):
-	'''
+	"""
 	Builds a Selection_Object from what Godot recorded inside the selection when it was made
 
 	root position of the selection is the BOTTOM LEFT CORNER, RELATIVE TO 0,0 BEING THE BOTTOM LEFT CORNER
 	# (this is how other objects are stored in our data set)
-	'''
+	"""
 
 	# Store all our variables
 	sel_x, sel_y = selection_info["position"]
@@ -186,12 +190,12 @@ def appears_in(selection, objects_data, fg_data, bg_data):
 	return any(would_complete_negative(name, layer, x, y, world, [selection], fg_data, bg_data) for name, layer, x, y in world)
 ### NEGATIVE SELECTIONS
 def would_complete_negative(name, layer, x, y_bottom, world, negatives, fg_grid, bg_grid):
-	'''
+	"""
 	True if placing a tile with name "name" would complete any negative selection,
 	if so, we wanna stop that action from happening
 
 	NOTE, WE ARE REFERENCE FROM THE BOTTOM
-	'''
+	"""
 	layer = layer.lower()
 	grid_height = len(fg_grid[0])
 
@@ -215,14 +219,14 @@ def would_complete_negative(name, layer, x, y_bottom, world, negatives, fg_grid,
 
 # region Data processing
 def server_process_godot_data(objects_data, start_x, allNames, map_width:int=40, map_height:int=15):
-	'''
+	"""
 	objects_data: list of dicts, each dict has keys "coords", "layer", and "name"
 	start_x: the x coord which will be used to offset the x values of the objects in objects_data
 	allNames: List of all of the names of objects that can be in the level.
 
 	Godot is indexed from top left
 	But we do our personal logic bottom left to be consistent with old morai logs
-	'''
+	"""
 	# Create the tensor of our data.
 	map = np.zeros((map_width, map_height, len(allNames)), dtype=np.float32)
 	# process the objects by connecting them to objects within the allNames list
@@ -236,11 +240,11 @@ def server_process_godot_data(objects_data, start_x, allNames, map_width:int=40,
 			map[x][y][allNames.index(object["name"])] = 1.0
 	return map
 def server_process_godot_cache(cache_data):
-	'''
+	"""
 	The cache that is sent on the very first send of data, we will cache for use throughout the rest of the application
 
 	ALSO TOP LEFT INDEX ORIGIN
-	'''
+	"""
 
 	# For now its just object sizes (since some stuff like pipes are 2x2)
 	object_sizes = {}
@@ -309,10 +313,10 @@ def server_get_action_mask(fg_grid, bg_grid, object_sizes, object_layers, seen_t
 
 # region Mega Tile Slots
 def server_check_megaobject_placement(sel, root, fg_grid, bg_grid, object_sizes, seen_tiles, world=None):
-	'''
+	"""
 	Looks so see if we can place a MegaObject at a specific root location
 	This loops through all of the objects in the Object and ensure that we are able to place them into the world.
-	'''
+	"""
 	fills = []
 	# Search through all of the objects within the MegaObject
 	for o in sel.objects:
@@ -419,10 +423,10 @@ def server_build_model(learning_rate=0.0005, conv_filters=(4, 8, 16), kernel_siz
 	return model
 
 def server_extend_model(old_model, n_old, n_new):
-	'''
+	"""
 	Builds a new model extending from our old model. we want to maintian the old weights,
 	but just change the number of output layers
-	'''
+	"""
 	new_model = server_build_model(n_actions=n_new)
 	for old_l, new_l in zip(old_model.layers, new_model.layers):
 		w = old_l.get_weights()
@@ -442,7 +446,7 @@ def server_extend_model(old_model, n_old, n_new):
 	return new_model
 
 def server_create_model(force_retrain: bool = False):
-	if (force_retrain):
+	if force_retrain:
 		print("[Server] Force retrain is set to true. if this is an accident change it in main()")
 	model = server_build_model()
 	try:
@@ -666,10 +670,10 @@ def server_reply(conn, model, state: ServerState, override_actions: dict[int, di
 	state.prevStartX = state.thisStartX
 
 def server_get_suggestions(model, state: ServerState):
-	'''
+	"""
 	Everything the model wants to suggest right now. Changes state (rejections, world, grids) like a real reply would,
 	so pass in a copy of the state to just look without changing anything
-	'''
+	"""
 	predY = model.predict(np.array([state.currMap]))
 	thisAction = GetEmptyMap(range(MegaObjectConfig.NUM_ACTIONS))
 

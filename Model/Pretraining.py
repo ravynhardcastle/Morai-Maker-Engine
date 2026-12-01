@@ -1,9 +1,9 @@
-'''
+"""
 
 Please note:
 This code is using pre-training data which is not "public" and thus this code is available, but it refers to .csv and .txt
 files which are in hidden folder.
-'''
+"""
 
 # ————— IMPORTS ————— #
 #region Imports
@@ -29,9 +29,9 @@ from Extraction import extract_levels, testNames, scores_path
 # ————— DATA LOADING ————— #
 #region Data Loading
 def load_final_scores():
-	'''
+	"""
 	Taken from yalini_test.py
-	'''
+	"""
 	finalScores = {}
 	with open(scores_path, "r", newline="") as source:
 		reader = csv.reader(source)
@@ -56,9 +56,9 @@ def to_vectors(cells):
 			vectors[x][y] = [1 if i in cells[x][y] else 0 for i in range(len(allNames))]
 	return vectors
 def load_training_examples_by_player(finalScores):
-	'''
+	"""
 	taken from yalini_test.py / test.py
-	'''
+	"""
 	gamma = 0.1
 	SARSAS = [] # lowkey im still trying to figure out what this word is
 	trainingExamplesByPlayer = {}
@@ -147,9 +147,9 @@ def load_training_examples_by_player(finalScores):
 
 	return trainingExamplesByPlayer
 def create_training_test_split(trainingExamplesByPlayer):
-	'''
+	"""
 	taken from yalini_test.py / test.py
-	'''
+	"""
 	finalTrainingSet = []
 	finalTestingSet = []
 	for key in trainingExamplesByPlayer.keys():
@@ -161,9 +161,9 @@ def create_training_test_split(trainingExamplesByPlayer):
 				finalTestingSet += xy
 	return finalTrainingSet, finalTestingSet
 def construct_training_windows(finalTrainingSet):
-	'''
+	"""
 	Taken from yalini_test.py / test.py
-	'''
+	"""
 	trainX = []
 	trainY = []
 	full_map_width = 100
