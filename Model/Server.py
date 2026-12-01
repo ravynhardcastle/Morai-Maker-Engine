@@ -696,7 +696,7 @@ def server_reply(conn, model, state: ServerState, override_actions: dict[int, di
 		abs_x = x + state.thisStartX
 		state.rejections.append([MegaObjectConfig.slot_name(s), abs_x, y])
 		thisAction[x][y][MegaObjectConfig.SLOT_START + s] = conf
-		print("SENDING MEGA TILE: " + str([MegaObjectConfig.slot_name(s), abs_x, y, conf]))
+		print("SENDING MEGA OBJECT: " + str([MegaObjectConfig.slot_name(s), abs_x, y, conf]))
 		for o in sel.get_object_actions(abs_x, y):
 			if o["name"] == "EMPTY":
 				continue
