@@ -28,7 +28,7 @@ from MegaObjects import *
 class ServerConfig:
 	TCP_IP: str = '127.0.0.1' #localhost' (yeah this could stay local host, im just hard coding this for now)
 	TCP_PORT: int = 8039
-MODEL_PATH = Path("Server.weights.h5")
+MODEL_PATH = Path(__file__).resolve().parent / "Server.weights.h5"
 minimumInteractionConfidence = 0.0001  # trying something lower than 0.01
 confidenceDelta = 0.001
 map_length = 40  # Left to right
@@ -637,12 +637,11 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 
 
 def server_reply(conn, model, state: ServerState, override_actions: dict[int, dict[int, list[int]]] | None = None,
-                 is_ai: bool = True):
+				is_ai: bool = True):
 	assert state.currMap is not None and state.actionMask is not None and state.world is not None
-	predY = model.predict(np.array([state.currMap]))
-	thisAction = GetEmptyMap(range(MegaObjectConfig.NUM_ACTIONS))
-
 	if override_actions is not None:
+		predY = model.predict(np.array([state.currMap]))
+		thisAction = GetEmptyMap(range(MegaObjectConfig.NUM_ACTIONS))
 		server_suggestions = []
 		for x in override_actions:
 			for y in override_actions[x]:
@@ -662,6 +661,21 @@ def server_reply(conn, model, state: ServerState, override_actions: dict[int, di
 			state.prevAction = list(thisAction)
 			state.prevStartX = state.thisStartX
 		return
+
+	server_suggestions, thisAction = server_get_suggestions(model, state)
+	# Yippie, time to send to Godot!
+	server_send({"suggestions": server_suggestions}, conn)
+	state.prevMap = list(state.currMap)
+	state.prevAction = list(thisAction)
+	state.prevStartX = state.thisStartX
+
+def server_get_suggestions(model, state: ServerState):
+	'''
+	Everything the model wants to suggest right now. Changes state (rejections, world, grids) like a real reply would,
+	so pass in a copy of the state to just look without changing anything
+	'''
+	predY = model.predict(np.array([state.currMap]))
+	thisAction = GetEmptyMap(range(MegaObjectConfig.NUM_ACTIONS))
 
 	toString = ""
 	nothingSent = True
@@ -752,12 +766,7 @@ def server_reply(conn, model, state: ServerState, override_actions: dict[int, di
 		})
 	# Add them Mega Objects :3
 	server_suggestions.extend(MegaObjects_suggestions)
-
-	# Yippie, time to send to Godot!
-	server_send({"suggestions": server_suggestions}, conn)
-	state.prevMap = list(state.currMap)
-	state.prevAction = list(thisAction)
-	state.prevStartX = state.thisStartX
+	return server_suggestions, thisAction
 
 
 def main():

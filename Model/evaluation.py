@@ -1,8 +1,11 @@
 # ————— IMPORTS ————— #
+import copy
+import json
 import numpy as np
+from pathlib import Path
 
 from Extraction import extract_levels
-from Server import server_create_model, ServerConfig, ServerState, server_create_socket, server_send, init_server, attempt_server_receive, server_reply, map_length, map_height
+from Server import server_create_model, ServerConfig, ServerState, server_create_socket, server_send, init_server, attempt_server_receive, server_reply, map_length, map_height, server_get_suggestions
 import tensorflow as tf
 #tf.config.set_visible_devices([], 'GPU')
 for gpu in tf.config.list_physical_devices('GPU'):
@@ -18,7 +21,11 @@ LEVEL_WIDTH = 100
 MIN_CLUSTER_SIZE = 4 # How many objects are in one cluster
 MAX_GAP = 1 # How many blocks away can blocks be from eachother but still count
 SELECTION_MARGIN = 1 # How many cells of context are added around a selection
+RECORD_PATH = Path(__file__).resolve().parent / "model_suggestions.jsonl"
 # ————— END CONSTANTS ————— #
+
+def to_list(objects: dict[int, dict[int, list[int]]]) -> list[dict]:
+	return [{"name": allNames[z], "coords": (x + 1 if allNames[z] == "Flag" else x, y)} for x in objects for y in objects[x] for z in objects[x][y]]
 
 def pick_camera(ai_actions: dict[int, dict[int, list[int]]], previous_camera: int) -> int:
 	# Guesses what the camera position should be by checking the most likely spot based on objects placed
@@ -110,6 +117,7 @@ def main():
 				selections.append({"position": [min_x, max_y], "size": [max_x - min_x + 1, max_y - min_y + 1], "positive": positive, "guess": True})
 		return selections
 
+	records = open(RECORD_PATH, "w", buffering=1)
 	print("Evaluations start")
 	for level_name in track(levels, description="Evaluating levels..."):
 		#if level_name not in testNames: continue # Only evaluate the test set, enable this later
@@ -138,10 +146,14 @@ def main():
 			player_removals: dict[int, dict[int, list[int]]] = level["player_removals"][turn]
 
 			if turn > 0:
+				model_suggestions, _ = server_get_suggestions(model, copy.deepcopy(server_state))
+				records.write(json.dumps({"level": str(level_name), "turn": turn, "camera": server_state.thisStartX,
+										  "model": model_suggestions, "ai": to_list(ai_actions), "ai_accepted": to_list(ai_accepteds), "ai_removed": to_list(ai_removals),
+										  "player_added": to_list(player_actions), "player_removed": to_list(player_removals), "final_level": to_list(final_level)}) + "\n")
 				server_send_actions(ai_actions, True)
 				server_send({"selections": make_selections(ai_removals, False) + make_selections(ai_accepteds, True)}, conn)
 
-			server_send({"remove": [{"name": allNames[z], "coords": (x + 1 if allNames[z] == "Flag" else x, y)} for x in player_removals for y in player_removals[x] for z in player_removals[x][y]]}, conn)
+			server_send({"remove": to_list(player_removals)}, conn)
 
 			# player action
 			server_send_actions(player_actions, False)
@@ -153,6 +165,7 @@ def main():
 
 			if not server_receive():
 				return
+	records.close()
 	print("Evaluations end")
 
 if __name__ == '__main__':

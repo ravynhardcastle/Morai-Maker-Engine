@@ -28,3 +28,5 @@ export_credentials.cfg
 Levels/*.csv
 Pretraining/*
 !*/.gdignore
+model_suggestions.jsonl
+*.weights.h5

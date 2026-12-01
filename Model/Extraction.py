@@ -44,7 +44,8 @@ def extract_levels(path = data_path):
 			content = file.readlines()
 		if len(content) == 0: continue
 		if not "Start" in content[0]: continue
-		levels[file_name] = {}
+		level_name = file_name.relative_to(path)
+		levels[level_name] = {}
 		content = [x.strip() for x in content]
 		objects: dict[int, dict[int, list[int]]] = {} # Always the most recent rep of level
 		player_actions: list[dict[int, dict[int, list[int]]]] = [{}] # What was added to the level by the player every turn
@@ -191,7 +192,7 @@ def extract_levels(path = data_path):
 		if player_control:
 			finalize_turn()
 
-		levels[file_name] = {
+		levels[level_name] = {
 			"final_level": objects,
 			"state": state,
 			"additions": additions,
