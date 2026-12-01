@@ -2,7 +2,7 @@
 import numpy as np
 
 from Extraction import extract_levels
-from Server import server_create_model, ServerConfig, ServerState, server_create_socket, server_send, init_server, attempt_server_receive, server_reply, map_length
+from Server import server_create_model, ServerConfig, ServerState, server_create_socket, server_send, init_server, attempt_server_receive, server_reply, map_length, map_height
 import tensorflow as tf
 #tf.config.set_visible_devices([], 'GPU')
 for gpu in tf.config.list_physical_devices('GPU'):
@@ -10,7 +10,7 @@ for gpu in tf.config.list_physical_devices('GPU'):
 from rich.progress import track
 from sklearn.cluster import DBSCAN
 # Personal File Imports
-from tile_config import allNames, tile_sizes
+from tile_config import allNames
 # ————— END IMPORTS ————— #
 
 # ————— CONSTANTS ————— #
@@ -39,7 +39,7 @@ def main():
 	levels = extract_levels() # TODO: specify data path for testing set seperate from training set. For now we're just doing it all
 
 	config = ServerConfig()
-	model = server_create_model(force_retrain = False) # TODO: Set this to True later 
+	model = server_create_model()
 	initial_weights = model.get_weights()
 	listener = server_create_socket(config)
 
@@ -101,10 +101,12 @@ def main():
 		for label in cluster_cells:
 			# Add a margin so that we can see context of the selection, maybe not necessary
 			if len(cluster_owners[label]) >= MIN_CLUSTER_SIZE:
-				min_x = min(cell[0] for cell in cluster_cells[label]) - SELECTION_MARGIN
-				min_y = min(cell[1] for cell in cluster_cells[label]) - SELECTION_MARGIN
-				max_x = max(cell[0] for cell in cluster_cells[label]) + SELECTION_MARGIN
-				max_y = max(cell[1] for cell in cluster_cells[label]) + SELECTION_MARGIN
+				# Only add context to negatives cuz positives let you place on partial things
+				margin = 0 if positive else SELECTION_MARGIN
+				min_x = max(min(cell[0] for cell in cluster_cells[label]) - margin, 0)
+				min_y = max(min(cell[1] for cell in cluster_cells[label]) - margin, 0)
+				max_x = min(max(cell[0] for cell in cluster_cells[label]) + margin, LEVEL_WIDTH - 1)
+				max_y = min(max(cell[1] for cell in cluster_cells[label]) + margin, map_height - 1)
 				selections.append({"position": [min_x, max_y], "size": [max_x - min_x + 1, max_y - min_y + 1], "positive": positive, "guess": True})
 		return selections
 
@@ -116,7 +118,7 @@ def main():
 			variable.assign(tf.zeros_like(variable))
 		server_state = ServerState(object_sizes=server_state.object_sizes, object_layers=server_state.object_layers)
 		server_send({"clear": True}, conn)
-		
+
 		level = levels[level_name]
 		final_level: dict[int, dict[int, list[int]]] = level["final_level"]
 

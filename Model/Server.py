@@ -2,25 +2,28 @@
 # scp ./testserver.py eilab@morrible.cc.gt.atl.ga.us:./Desktop/UserStudyResults/testserver.py
 
 
-
 # ————— IMPORTS ————— #
+#region Imports
 import json
 import socket, csv, time, struct
 from dataclasses import dataclass, field
 import numpy as np
 from pathlib import Path
 import tensorflow as tf
+
 for gpu in tf.config.list_physical_devices('GPU'):
-	tf.config.experimental.set_memory_growth(gpu, True) # Leave some memory for Godot
-# Old version, we are updating to a new version
-#from tflearn import conv_2d, max_pool_2d, local_response_normalization, batch_normalization, fully_connected, regression, input_data, dropout, custom_layer, flatten, reshape, embedding,conv_2d_transpose
-# New imports, swapping to tensorflow keras
-from tensorflow.keras import layers, models, optimizers #NGL these are shown as errors despite working so.. I just ignore that
+	tf.config.experimental.set_memory_growth(gpu, True)  # Leave some memory for Godot
+
+from tensorflow.keras import layers, models, optimizers  # NGL these are shown as errors despite working so.. I just ignore that
 # Personal File Imports
 from tile_config import allNames, actions
+from MegaObjects import *
+#endregion
 # ————— END IMPORTS ————— #
 
 # ————— CONFIG ————— #
+#region Config
+# Core Config
 @dataclass
 class ServerConfig:
 	TCP_IP: str = '127.0.0.1' #localhost' (yeah this could stay local host, im just hard coding this for now)
@@ -46,7 +49,8 @@ class ServerState:
 	object_layers: dict = field(default_factory=dict) # Initialize the cache
 	seen_tiles: set = field(default_factory=set) # So that the AI won't suggest any block the user hasn't placed yet (i.e. snow background on non-snow levels)
 	selection_cache: list = field(default_factory=list)
-	
+	MegaObjects_slots: list = field(default_factory=lambda: [None] * MegaObjectConfig.NUM_SLOTS)
+
 	# Reset every turn, passed through the entire pipeline so that evaluation can keep them updated
 	fg_grid: list = field(default_factory=list)
 	bg_grid: list = field(default_factory=list)
@@ -55,6 +59,8 @@ class ServerState:
 	negatives: list | None = None
 	currMap: np.ndarray | None = None
 	thisStartX: int = -1
+	MegaObjects_presence: np.ndarray | None = None # 1.0 where a MegaObject is fully built in, just for tracking
+#endregion
 # ————— END CONFIG ————— #
 
 # ————— Networking Functions ————— #
@@ -80,7 +86,7 @@ def server_send(data: dict, connection):
 	bytes = json_str.encode('utf-8')
 	prefix = struct.pack(">I", len(bytes))
 	connection.sendall(prefix + bytes)
-#endregion
+# endregion
 # ————— END Networking Functions ————— #
 
 
@@ -95,7 +101,7 @@ class Selection_Object:
 		self.strength = 0 # this is how much the user likes this selection. high is good, low is bad
 		self.size = tuple(size) # (x,y)
 		self.objects = objects # the list of "objects" or "actions" that when done will create the selection
-		self.root_position = tuple(root_position) if root_position is not None else None # the position of the BOTTOM LEFT CORNER of the slection, with (x,y) also from the bottom left
+		self.root_position = tuple(root_position) if root_position is not None else None # the position of the BOTTOM LEFT CORNER of the selection, with (x,y) also from the bottom left
 
 	def __eq__(self, other):
 		if not isinstance(other, Selection_Object):
@@ -114,9 +120,7 @@ class Selection_Object:
 		object_actions = []
 		for object in self.objects:
 			# construct an "object" in the same syntax the RL agent will expect
-			object_actions.append({"coords": (origin_x + object["coords"][0], origin_y + object["coords"][1]),
-								   "layer": object["layer"],
-								   "name": object["name"]})
+			object_actions.append({"coords": (origin_x + object["coords"][0], origin_y + object["coords"][1]),"layer": object["layer"],"name": object["name"]})
 		return object_actions
 
 def server_add_selection(selection_cache, selection, sign):
@@ -177,8 +181,9 @@ def obtain_selection(selection_info):
 	# EMPTY gets added at the end
 	for x, y in selection_info["empty"]:
 		objects.append({"coords": (x - root_x, y - root_y), "layer": "fg", "name": "EMPTY"})
-
+	objects.sort(key=lambda o: (o["coords"][1], o["coords"][0], str(o["layer"]).lower(), o["name"]))
 	return Selection_Object((width, height), objects, (root_x, root_y)), sign
+# —— Negative Selections —— #
 def appears_in(selection, objects_data, fg_data, bg_data):
 	# Check if the thing we're looking for already exists somewhere
 	world = {(obj["name"], obj["layer"].lower(), obj["coords"][0], obj["coords"][1]) for obj in objects_data if obj.get("name") and "layer" in obj and "coords" in obj}
@@ -193,9 +198,11 @@ def would_complete_negative(name, layer, x, y_bottom, world, negatives, fg_grid,
 	'''
 	layer = layer.lower()
 	grid_height = len(fg_grid[0])
+
 	def is_empty(px, py):
 		gy = (grid_height - 1) - py
 		return 0 <= px < len(fg_grid) and 0 <= gy < grid_height and fg_grid[px][gy] == -1 and bg_grid[px][gy] == -1
+
 	for sel in negatives:
 		pieces = [(o["name"], o["layer"].lower(), o["coords"][0], o["coords"][1]) for o in sel.objects]
 		for (pname, player, dx, dy) in pieces:
@@ -208,10 +215,10 @@ def would_complete_negative(name, layer, x, y_bottom, world, negatives, fg_grid,
 				   if not (n == name and l == layer and px == dx and py == dy)):
 				return True
 	return False
-#endregion
+# endregion
 
-#region Data processing
-def server_process_godot_data(objects_data, start_x, allNames, map_width:int =40, map_height:int=15):
+# region Data processing
+def server_process_godot_data(objects_data, start_x, allNames, map_width:int=40, map_height:int=15):
 	'''
 	objects_data: list of dicts, each dict has keys "coords", "layer", and "name"
 	start_x: the x coord which will be used to offset the x values of the objects in objects_data
@@ -223,7 +230,6 @@ def server_process_godot_data(objects_data, start_x, allNames, map_width:int =40
 	# Create the tensor of our data.
 	map = np.zeros((map_width, map_height, len(allNames)), dtype=np.float32)
 	# process the objects by connecting them to objects within the allNames list
-	#TODO: Its important to ensure that allNames actually contains all the objects that are within our data
 	for object in objects_data:
 		# Deleted objects are empty, and this name SHOULD be in this list
 		if object.get("name") not in allNames:
@@ -255,9 +261,9 @@ def GetEmptyMap(allNames, map_window_length:int = 40, map_window_height:int = 15
 			column.append([0] * len(allNames))
 		emptyMap.append(column)
 	return emptyMap
-#endregion
+# endregion
 
-#region Action Masking and Tile Placement
+# region Action Masking and Tile Placement
 def server_check_tile_placement(tile, pos, occupied_grid, object_sizes):
 	# pretty much the copy from the Godot implementation + adding a bounds check
 	# Get the size of the tile we are trying to check
@@ -277,36 +283,137 @@ def server_check_tile_placement(tile, pos, occupied_grid, object_sizes):
 	return fill_grid
 def server_fill_placement(fill_grid, occupied_grid):
 	for cell in fill_grid:
-		occupied_grid[cell[0]][cell[1]] = 0 # just not -1, to show SOMETHING is here
-def server_get_action_mask(fg_grid, bg_grid, object_sizes, object_layers, seen_tiles, start_x, actions, map_width:int=40, map_height:int=15):
-	mask = np.zeros((map_width, map_height, len(actions)), dtype=bool)
+		occupied_grid[cell[0]][cell[1]] = 0  # just not -1, to show SOMETHING is here
+def server_get_action_mask(fg_grid, bg_grid, object_sizes, object_layers, seen_tiles, start_x, actions, map_width: int = 40, map_height: int = 15, MegaObject_slots=None, world=None):
+	mask = np.zeros((map_width, map_height, MegaObjectConfig.NUM_ACTIONS), dtype=bool)
 	for x in range(map_width):
 		for y in range(map_height):
 			for z in range(len(actions)):
 				tile = actions[z]
-				if tile not in object_sizes or tile not in object_layers:
-					continue # safe guard against.. well weird cases
-				if tile not in seen_tiles:
+				if tile not in object_sizes or tile not in object_layers or tile not in seen_tiles:
 					continue
 				fg = object_layers[tile] == "fg"
 				occupied_grid = fg_grid if fg else bg_grid
 				# flip because our model is bottom up but the grids are top down
-				mask[x][y][z] = server_check_tile_placement(tile, (x + start_x, (map_height - 1) - y), occupied_grid, object_sizes) is not None
+				mask[x][y][z] = server_check_tile_placement(tile, (x + start_x, (map_height - 1) - y), occupied_grid,object_sizes) is not None
+
+	# ————— Handle MegaObjects ————— #
+	if MegaObject_slots is not None:
+		# Go through all our MegaObject_slots, and ensure we can actually place it
+		for s, sel in enumerate(MegaObject_slots):
+			# make sure its not an empty slot
+			if sel is None:
+				continue
+			# Checks a mask for the mega object (to see if we can place it).
+			for x in range(map_width):
+				for y in range(map_height):
+					mask[x][y][MegaObjectConfig.SLOT_START + s] = server_check_megaobject_placement(sel, (x + start_x, y), fg_grid, bg_grid, object_sizes, seen_tiles, world) is not None
 	return mask
-#endregion
+# endregion
+
+# region Mega Tile Slots
+def server_check_megaobject_placement(sel, root, fg_grid, bg_grid, object_sizes, seen_tiles, world=None):
+	'''
+	Looks so see if we can place a MegaObject at a specific root location
+	This loops through all of the objects in the Object and ensure that we are able to place them into the world.
+	'''
+	fills = []
+	# Search through all of the objects within the MegaObject
+	for o in sel.objects:
+		# Store the name
+		name = o["name"]
+		# We can skip these, since this is just a place holder for empty space
+		if name == "EMPTY":
+			continue
+		layer = o["layer"].lower()
+		abs_x = root[0] + o["coords"][0]
+		abs_y = root[1] + o["coords"][1]
+		# See if its already placed on the map
+		if world is not None and (name, layer, abs_x, abs_y) in world:
+			continue
+		# make sure its a valid tile
+		if name not in object_sizes or name not in seen_tiles:
+			return None
+		# Pick the grid
+		grid = fg_grid if layer == "fg" else bg_grid
+		# grids are top down, our coordinates are bottom up
+		pos = (abs_x, (map_height - 1) - abs_y)
+		fill = server_check_tile_placement(name, pos, grid, object_sizes)
+		if fill is None:
+			return None
+		fills.append((fill, grid))
+	return fills if fills else None
+def server_pick_megaobject(state, predY):
+
+	# Gather all valid candidate (x, y) placements across active mega-object slots
+	cands = []
+	for s, sel in enumerate(state.MegaObjects_slots):
+		# we havent assignment anything in this slot
+		if sel is None:
+			continue
+
+		# the index
+		indx = MegaObjectConfig.SLOT_START + s
+		for x in range(map_length):
+			for y in range(map_height):
+				# make sure its allowed to be built, and we havent already built it
+				if state.actionMask[x][y][indx] and state.MegaObjects_presence[x][y][s] == 0:
+					conf = float(predY[0][x][y][indx])
+					# Ensure the confidence is above our minimum
+					if conf > state.minimumInteractionConfidence:
+						cands.append((conf, s, x, y))
+
+	# Sort so we can prioritize the highest (this is incase we have more than we are allowed to place per turn)
+	cands.sort(reverse=True)
+
+	# Pick from how many we are allowed (MAX_SELECTIONS)
+	picks = []
+	for conf, s, x, y in cands:
+		if len(picks) >= MegaObjectConfig.MAX_SELECTIONS:
+			# we picked enough, break out
+			break
+
+		# If this was ever rejected already, skip it
+		if (MegaObjectConfig.slot_name(s), x + state.thisStartX, y) in state.rejections:
+			continue
+
+		# Verify its a valid placement
+		fills = server_check_megaobject_placement(
+			state.MegaObjects_slots[s],
+			(x + state.thisStartX, y),
+			state.fg_grid,
+			state.bg_grid,
+			state.object_sizes,
+			state.seen_tiles,
+			state.world,
+		)
+
+		# if no fills, move on
+		if fills is None:
+			continue
+
+		# Mark claimed cells as occupied so later picks/tiles in this turn don't overlap
+		for fill, grid in fills:
+			server_fill_placement(fill, grid)
+
+		picks.append((s, x, y, conf))
+
+	return picks
+# endregion
 # ————— END New Implementation ————— #
 
 
-#region Model Creation & Server Setup
-def server_build_model(learning_rate=0.0005, conv_filters=(4, 8, 16), kernel_sizes=(4, 3, 3), activation='leaky_relu'):
-	#networkInput = tflearn.input_data(shape=[None, 40, 15, len(allNames)])
-	network_inputs = layers.Input(shape=(40,15,len(allNames)))
+# region Model Creation & Server Setup
+def server_build_model(learning_rate=0.0005, conv_filters=(4, 8, 16), kernel_sizes=(4, 3, 3), activation='leaky_relu',n_actions=None):
+	if n_actions is None:
+		n_actions = len(actions)
+	network_inputs = layers.Input(shape=(40, 15, len(allNames)))
 	conv = network_inputs
 	for filters, kernel in zip(conv_filters, kernel_sizes):
 		conv = layers.Conv2D(filters=filters, kernel_size=kernel, activation=activation)(conv)
 	flatten_layer = layers.Flatten()(conv)
-	fc = layers.Dense(40 * 15 * len(actions), activation=activation)(flatten_layer) #TODO: trying to remove the activation from this
-	network_output = layers.Reshape((40, 15, len(actions)))(fc)
+	fc = layers.Dense(40 * 15 * n_actions, activation=activation)(flatten_layer)
+	network_output = layers.Reshape((40, 15, n_actions))(fc)
 	model = models.Model(inputs=network_inputs, outputs=network_output)
 	model.compile(
 		optimizer=optimizers.Adam(learning_rate=learning_rate),
@@ -314,13 +421,37 @@ def server_build_model(learning_rate=0.0005, conv_filters=(4, 8, 16), kernel_siz
 		metrics=['accuracy']
 	)
 	return model
+
+def server_extend_model(old_model, n_old, n_new):
+	'''
+	Builds a new model extending from our old model. we want to maintian the old weights,
+	but just change the number of output layers
+	'''
+	new_model = server_build_model(n_actions=n_new)
+	for old_l, new_l in zip(old_model.layers, new_model.layers):
+		w = old_l.get_weights()
+		if not w:
+			continue
+		if isinstance(old_l, layers.Dense):
+			k, b = w
+			k = k.reshape(k.shape[0], map_length, map_height, n_old)
+			b = b.reshape(map_length, map_height, n_old)
+			nk = np.zeros((k.shape[0], map_length, map_height, n_new), np.float32)
+			nb = np.zeros((map_length, map_height, n_new), np.float32)
+			nk[..., :n_old] = k
+			nb[..., :n_old] = b
+			new_l.set_weights([nk.reshape(k.shape[0], -1), nb.reshape(-1)])
+		else:
+			new_l.set_weights(w)
+	return new_model
+
 def server_create_model(force_retrain: bool = False):
-	if(force_retrain):
+	if (force_retrain):
 		print("[Server] Force retrain is set to true. if this is an accident change it in main()")
 	model = server_build_model()
 	try:
 		# try to load the model if we have one
-		if MODEL_PATH.exists() and (not force_retrain) :
+		if MODEL_PATH.exists() and (not force_retrain):
 			print("[Server] We have a pretrained model, loading it.")
 			model.load_weights(str(MODEL_PATH))
 		else:
@@ -332,6 +463,8 @@ def server_create_model(force_retrain: bool = False):
 		print("Model weights loaded")
 	except Exception as e:
 		print("model weights no failed to load: " + str(e))
+	# We build ontop of our original model
+	model = server_extend_model(model, len(actions), MegaObjectConfig.NUM_ACTIONS)
 	return model
 def server_create_socket(config: ServerConfig):
 	TCP_IP = config.TCP_IP
@@ -342,7 +475,7 @@ def server_create_socket(config: ServerConfig):
 	s.bind((TCP_IP, TCP_PORT))
 	s.listen(1)
 	return s
-#endregion
+# endregion
 def init_server(config: ServerConfig, listener):
 	print("————— Starting Server Connection —————")
 
@@ -354,6 +487,7 @@ def init_server(config: ServerConfig, listener):
 
 	return conn, addr
 
+
 def server_connection_handler(config: ServerConfig, listener, model):
 	conn, addr = init_server(config, listener)
 
@@ -363,6 +497,7 @@ def server_connection_handler(config: ServerConfig, listener, model):
 	while 1:
 		if attempt_server_receive(conn, model, state) == False:
 			break
+
 
 def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) -> bool | None:
 	try:
@@ -405,8 +540,12 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 			if "fg_objects" in data:
 				for name in state.object_sizes:
 					state.object_layers[name] = "fg" if name in data["fg_objects"] else "bg"
+			strength_before = {id(s): s.strength for s in state.selection_cache}
+			# record which selections got added / updated
+			touched_selections = []
 			if "selections" in data:
-				state.selection_cache = server_process_godot_selection(data["selections"], state.selection_cache, objects_data, fg_data, bg_data)
+				state.selection_cache = server_process_godot_selection(data["selections"], state.selection_cache,objects_data, fg_data, bg_data)
+				touched_selections = [s for s in state.selection_cache if s.strength > 0 and s.strength > strength_before.get(id(s), 0)]
 			if len(state.selection_cache) > 0:
 				print("----- Printing Selection Cache -----")
 				print(state.selection_cache)
@@ -417,18 +556,17 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 			# making a copy, since these get modified and I dont wanna mess up the main ones
 			state.fg_grid = [column[:] for column in fg_data]
 			state.bg_grid = [column[:] for column in bg_data]
-			state.actionMask = server_get_action_mask(state.fg_grid, state.bg_grid, state.object_sizes, state.object_layers, state.seen_tiles, state.thisStartX, actions, map_length, map_height)
 			state.negatives = [s for s in state.selection_cache if s.strength < 0]
-			state.world = {(o["name"], o["layer"].lower(), o["coords"][0], o["coords"][1])
-					 for o in objects_data if o.get("name") and "layer" in o and "coords" in o}
+			state.world = {(o["name"], o["layer"].lower(), o["coords"][0], o["coords"][1])for o in objects_data if o.get("name") and "layer" in o and "coords" in o}
+			state.MegaObjects_presence = MegaObject_get_presence(state.MegaObjects_slots, state.world, state.thisStartX)
 			# ————— Retrain ————— #
-			if state.prevMap is not None and state.prevAction is not None and abs(state.thisStartX - state.prevStartX) < 30: # replace 30 with a threshold percentage!
+			if state.prevMap is not None and state.prevAction is not None and abs(state.thisStartX - state.prevStartX) < 30: #TODO: replace 30 with a threshold percentage!
 				anyChange = False
 				differenceX = state.thisStartX - state.prevStartX
 				for x in range(0, map_length):
-					if x + differenceX < 40 and x + differenceX >= 0:
-						for y in range(0, 15):
-							for z in range(0, len(actions) - 1):
+					if x + differenceX < map_length and x + differenceX >= 0:
+						for y in range(0, map_height):
+							for z in range(0, MegaObjectConfig.PLACEHOLDER_INDEX):
 								if state.prevAction[x + differenceX][y][z] > 0:
 									if state.currMap[x][y][z] > 0:
 										anyChange = True
@@ -441,6 +579,28 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 								elif state.currMap[x][y][z] > 0:
 									anyChange = True
 									state.prevAction[x + differenceX][y][z] += 0.1
+				# —————— MEGA OBJECT SECTION ——————
+				for s in range(MegaObjectConfig.NUM_SLOTS):
+					if state.MegaObjects_slots[s] is None:
+						continue
+					indx = MegaObjectConfig.SLOT_START + s
+					for x in range(0, map_length):
+						px = x + differenceX
+						if not (0 <= px < map_length):
+							continue
+						for y in range(0, map_height):
+							built = state.MegaObjects_presence[x][y][s] > 0
+							if state.prevAction[px][y][indx] > 0:
+								anyChange = True
+								if built:
+									state.prevAction[px][y][indx] += 0.1
+								else:
+									state.prevAction[px][y][indx] -= 0.1
+									print("REMOVED: " + str([MegaObjectConfig.slot_name(s), x + state.thisStartX, y]))
+							elif built:
+								anyChange = True
+								state.prevAction[px][y][indx] += 0.1
+				# ————————————————————————————————————
 				# LEARN
 				if anyChange:
 					state.minimumInteractionConfidence += state.confidenceDelta
@@ -449,15 +609,19 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 							  np.array([state.prevAction]),
 							  epochs=1,
 							  shuffle=False,
-							  batch_size=1,)
+							  batch_size=1, )
 
-			#predY = model.predict([currMap])
-			
+			# ————————————————————————————————————
+			# Setup Mega Objects
+			MegaObject_sync_slots(state, model)
+			for sel in touched_selections:
+				MegaObject_seed(model, state, sel)
+			state.actionMask = server_get_action_mask(state.fg_grid, state.bg_grid, state.object_sizes, state.object_layers, state.seen_tiles, state.thisStartX, actions, map_length, map_height, MegaObject_slots=state.MegaObjects_slots, world=state.world)
 
 			# REPLY
 			if reply:
 				server_reply(conn, model, state)
-			
+
 			return True
 	except ConnectionError as e:
 		print(f"[Server] Connection error: {e}. Closing Connection")
@@ -468,26 +632,30 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 		conn.close()
 		del conn
 		return False
-	
+
 	return None
 
-def server_reply(conn, model, state: ServerState, override_actions: dict[int, dict[int, list[int]]] | None = None, is_ai: bool = True):
+
+def server_reply(conn, model, state: ServerState, override_actions: dict[int, dict[int, list[int]]] | None = None,
+                 is_ai: bool = True):
 	assert state.currMap is not None and state.actionMask is not None and state.world is not None
 	predY = model.predict(np.array([state.currMap]))
-	thisAction = GetEmptyMap(actions)
-	
+	thisAction = GetEmptyMap(range(MegaObjectConfig.NUM_ACTIONS))
+
 	if override_actions is not None:
 		server_suggestions = []
 		for x in override_actions:
 			for y in override_actions[x]:
 				for z in override_actions[x][y]:
-					godot_x = x + 1 if allNames[z] == "Flag" else x # Godot has the flag on the right of what they have it in Unity
-					server_suggestions.append({"coords": (godot_x, y), "name": allNames[z], "size": state.object_sizes.get(allNames[z]), "confidence": 1.0})
+					godot_x = x + 1 if allNames[z] == "Flag" else x  # Godot has the flag on the right of what they have it in Unity
+					server_suggestions.append(
+						{"coords": (godot_x, y), "name": allNames[z], "size": state.object_sizes.get(allNames[z]),
+						 "confidence": 1.0})
 					window_x = x - state.thisStartX
-					if is_ai and z < len(actions) - 1:
+					if is_ai and z < MegaObjectConfig.PLACEHOLDER_INDEX:
 						state.rejections.add((actions[z], x, y))
 						if 0 <= window_x < map_length and 0 <= y < map_height:
-							thisAction[window_x][y][z] = max(float(predY[0][window_x][y][z]), state.minimumInteractionConfidence + state.confidenceDelta)
+							thisAction[window_x][y][z] = max(float(predY[0][window_x][y][z]),state.minimumInteractionConfidence + state.confidenceDelta)
 		server_send({"suggestions": server_suggestions}, conn)
 		if is_ai:
 			state.prevMap = list(state.currMap)
@@ -501,17 +669,38 @@ def server_reply(conn, model, state: ServerState, override_actions: dict[int, di
 	maxVal = -1
 
 	sents = []
+	# Look for mega objects first
+	MegaObjects_suggestions = []
+	for s, x, y, conf in server_pick_megaobject(state, predY):
+		sel = state.MegaObjects_slots[s]
+		abs_x = x + state.thisStartX
+		state.rejections.add((MegaObjectConfig.slot_name(s), abs_x, y))
+		thisAction[x][y][MegaObjectConfig.SLOT_START + s] = conf
+		print("SENDING MEGA OBJECT: " + str([MegaObjectConfig.slot_name(s), abs_x, y, conf]))
+		for o in sel.get_object_actions(abs_x, y):
+			if o["name"] == "EMPTY":
+				continue
+			if (o["name"], o["layer"].lower(), o["coords"][0], o["coords"][1]) in state.world:
+				continue
+			state.world.add((o["name"], o["layer"].lower(), o["coords"][0],o["coords"][1]))
+			MegaObjects_suggestions.append({
+				"coords": (o["coords"][0], o["coords"][1]),
+				"name": o["name"],
+				"size": state.object_sizes.get(o["name"]),
+				"confidence": conf,})
+		nothingSent = False
+	# Now for normal actions
 	for x in range(0, map_length):
 		for y in range(0, map_height):
 			for z in range(0, len(actions)):
 				if predY[0][x][y][z] > state.minimumInteractionConfidence and state.currMap[x][y][z] == 0 and len(sents) < 30 and state.actionMask[x][y][z]:
 					if not (actions[z], x + state.thisStartX, y) in state.rejections:
-						#conn.send(str(x) + "," + str(y) + "," + str(z) + "," + str(predY[0][x][y][z]) + "*") # Commenting out to try a different style
+						# conn.send(str(x) + "," + str(y) + "," + str(z) + "," + str(predY[0][x][y][z]) + "*") # Commenting out to try a different style
 
 						# ACTION MASKING, MAKE SURE WE NOTE THAT WE ARE CLAIMING SPACE
 						# We try to claim the space (if we can)
 						placed_grid = state.fg_grid if state.object_layers[actions[z]] == "fg" else state.bg_grid
-						fill_grid = server_check_tile_placement(actions[z], (x + state.thisStartX, (map_height - 1) - y), placed_grid, state.object_sizes) # grids are from the top
+						fill_grid = server_check_tile_placement(actions[z],(x + state.thisStartX, (map_height - 1) - y),placed_grid,state.object_sizes)  # grids are from the top
 						# nah, cant do it
 						if fill_grid is None:
 							continue
@@ -519,7 +708,7 @@ def server_reply(conn, model, state: ServerState, override_actions: dict[int, di
 						# NEW: batch-aware negative selection check
 						y_bottom = y  # this is here because we used to flip it differently but now we don't
 						layer = state.object_layers[actions[z]]
-						if state.negatives and would_complete_negative(actions[z], layer, x + state.thisStartX, y_bottom, state.world, state.negatives, state.fg_grid, state.bg_grid):
+						if state.negatives and would_complete_negative(actions[z], layer, x + state.thisStartX,y_bottom, state.world, state.negatives,state.fg_grid, state.bg_grid):
 							continue  # this would finish a negative shape, skip it
 						state.world.add((actions[z], layer.lower(), x + state.thisStartX,y_bottom))  # later suggestions in this batch see it
 						# fill our local grid so we dont try to play ontop of it later
@@ -541,7 +730,7 @@ def server_reply(conn, model, state: ServerState, override_actions: dict[int, di
 		thisAction[maxToSend[0]][maxToSend[1]][maxToSend[2]] = state.minimumInteractionConfidence + state.confidenceDelta
 		sents.append([maxToSend[0], maxToSend[1], maxToSend[2]])
 		state.rejections.add((actions[maxToSend[2]], maxToSend[0] + state.thisStartX, maxToSend[1]))
-		#conn.send(str(maxToSend[0]) + "," + str(maxToSend[1]) + "," + str(maxToSend[2]) + "," + str(maxToSend[3]) + "*") # since we are appending,
+		# conn.send(str(maxToSend[0]) + "," + str(maxToSend[1]) + "," + str(maxToSend[2]) + "," + str(maxToSend[3]) + "*") # since we are appending,
 		# at the above line, we dont need to send this individually
 		print("FAILURE CASE: " + str([actions[maxToSend[2]], maxToSend[0], maxToSend[1], maxToSend[3]]))
 
@@ -561,18 +750,20 @@ def server_reply(conn, model, state: ServerState, override_actions: dict[int, di
 			"size": state.object_sizes.get(actions[sent[2]]),  # default size is 1x1 if not found in cache
 			"confidence": float(predY[0][sent[0]][sent[1]][sent[2]])
 		})
+	# Add them Mega Objects :3
+	server_suggestions.extend(MegaObjects_suggestions)
 
 	# Yippie, time to send to Godot!
 	server_send({"suggestions": server_suggestions}, conn)
 	state.prevMap = list(state.currMap)
 	state.prevAction = list(thisAction)
 	state.prevStartX = state.thisStartX
-	#conn, addr = socket.accept()  # Reset (i dont think we actually want to do this? NOPE we dont lol)
+
 
 def main():
 	config = ServerConfig()
 	listener = server_create_socket(config)
-	model = server_create_model(force_retrain=False)
+	model = server_create_model()
 	server_connection_handler(config=config, listener=listener, model=model)
 
 

@@ -109,7 +109,7 @@ def load_training_examples_by_player(finalScores):
 					for y in currSequence[1][x].keys():
 						after = currSequence[2].get(x, {}).get(y, [0] * len(allNames))
 						noAction = True
-						for z in range(0, len(actions) - 1):
+						for z in range(0, actions.index("PLACEHOLDER")): # Stop at the placeholder tile
 							# Found an action
 							if currSequence[1][x][y][z] == 1:
 								noAction = False

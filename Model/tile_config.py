@@ -70,6 +70,7 @@ actions = [
 	'Snow Tree',
 	'Fence',
 	'Bark',
+	'PLACEHOLDER', # for Mega tiles
 	'Nothing'
 ]
 # Every tile size according to the old Unity stuff
