@@ -13,7 +13,7 @@ import tensorflow as tf
 from rich.progress import track
 from sklearn.cluster import DBSCAN
 # Personal File Imports
-from tile_config import allNames
+from tile_config import allNames, actions
 # ————— END IMPORTS ————— #
 
 # ————— CONSTANTS ————— #
@@ -22,6 +22,24 @@ MIN_CLUSTER_SIZE = 4 # How many objects are in one cluster
 MAX_GAP = 1 # How many blocks away can blocks be from eachother but still count
 SELECTION_MARGIN = 1 # How many cells of context are added around a selection
 # ————— END CONSTANTS ————— #
+
+def top_outputs(model, state: ServerState, count: int) -> list[dict]:
+	# The top 'count' possible outputs it might make
+	# The purpose of this is for comparison against the old AI. So like, for instance, if the old AI suggested like
+	# 5 tiles, we are only gonna check 5 tiles for us. The reason this matters is to normalize comparisons
+	# This is not a good metric for 'goodness' but is a good metric for 'is it different at all' which is why it's here
+	predictions = model.predict(np.array([state.currMap]), verbose=0)[0]
+	candidates = []
+	for x in range(map_length):
+		for y in range(map_height):
+			for z in range(len(actions)):
+				if state.actionMask[x][y][z] and state.currMap[x][y][z] == 0 and not (actions[z], x + state.thisStartX, y) in state.rejections:
+					candidates.append((float(predictions[x][y][z]), x, y, z))
+	candidates.sort(reverse=True)
+	top = []
+	for confidence, x, y, z in candidates[:count]:
+		top.append({"name": actions[z], "coords": (x + state.thisStartX, y), "confidence": confidence})
+	return top
 
 def to_list(objects: dict[int, dict[int, list[int]]]) -> list[dict]:
 	return [{"name": allNames[z], "coords": (x + 1 if allNames[z] == "Flag" else x, y)} for x in objects for y in objects[x] for z in objects[x][y]]
@@ -59,6 +77,7 @@ def main():
 	config = ServerConfig()
 	model = server_create_model()
 	initial_weights = model.get_weights()
+	initial_optimizer = [variable.numpy() for variable in model.optimizer.variables]
 	listener = server_create_socket(config)
 
 	conn, addr = init_server(config, listener)
@@ -131,8 +150,9 @@ def main():
 	print("Evaluations start")
 	for level_name in track(levels, description="Evaluating levels..."):
 		model.set_weights(initial_weights)
-		for variable in model.optimizer.variables:
-			variable.assign(tf.zeros_like(variable))
+		# Adam's optimizer is taken from pretraining
+		for variable, value in zip(model.optimizer.variables, initial_optimizer):
+			variable.assign(value)
 		server_state = ServerState(object_sizes=server_state.object_sizes, object_layers=server_state.object_layers)
 		server_send({"clear": True}, conn)
 
@@ -156,10 +176,11 @@ def main():
 
 			if turn > 0:
 				model_suggestions, _ = server_get_suggestions(model, copy.deepcopy(server_state))
+				model_top = top_outputs(model, server_state, len(to_list(ai_actions)))
 				if args.output != "":
 					records.write(json.dumps({"level": str(level_name), "turn": turn, "camera": server_state.thisStartX,
-										  "model": model_suggestions, "ai": to_list(ai_actions), "ai_accepted": to_list(ai_accepteds), "ai_removed": to_list(ai_removals),
-										  "player_added": to_list(player_actions), "player_removed": to_list(player_removals), "final_level": to_list(final_level)}) + "\n")
+											  "model": model_suggestions, "model_top": model_top, "ai": to_list(ai_actions), "ai_accepted": to_list(ai_accepteds), "ai_removed": to_list(ai_removals),
+											  "player_added": to_list(player_actions), "player_removed": to_list(player_removals), "final_level": to_list(final_level)}) + "\n")
 				server_send_actions(ai_actions, True)
 				print("AI")
 				if args.slow:
@@ -181,7 +202,8 @@ def main():
 			# player action
 			server_send_actions(player_actions, False)
 			print("Player")
-			sleep(1)
+			if args.slow:
+				sleep(1)
 
 			next_ai_actions = level["ai_actions"][turn + 1] if turn + 1 < len(level["ai_actions"]) else {}
 			camera = pick_camera(next_ai_actions, camera)
@@ -193,7 +215,8 @@ def main():
 
 			if not server_receive():
 				return
-	records.close()
+	if records:
+		records.close()
 	print("Evaluations end")
 
 if __name__ == '__main__':

@@ -15,13 +15,13 @@ from tqdm.keras import TqdmCallback
 # Personal File Imports
 from tile_config import allNames, actions
 from Server import server_build_model, MODEL_PATH
-from Extraction import extract_levels, testNames, scores_path
+from Extraction import extract_levels, data_path, testNames, scores_path
 #endregion
 # ————— END IMPORTS ————— #
 
 
 # ————— CONSTANTS ————— #
-
+OLD_PARSER = False # The old version of the parser that had bugs but those bugs were in the old Morai Maker
 # ————— END CONSTANTS ————— #
 
 
@@ -55,13 +55,132 @@ def to_vectors(cells):
 		for y in cells[x]:
 			vectors[x][y] = [1 if i in cells[x][y] else 0 for i in range(len(allNames))]
 	return vectors
-def load_training_examples_by_player(finalScores):
+def old_parse_logs():
 	"""
-	taken from yalini_test.py / test.py
+	The old log parsing model that had some bugs but those bugs were in the old Morai Maker stuff so
 	"""
-	gamma = 0.1
-	SARSAS = [] # lowkey im still trying to figure out what this word is
-	trainingExamplesByPlayer = {}
+	sequences = {}
+	totalAdditions = 0
+	totalDeletions = 0
+	for file_name in data_path.glob('*/*.txt'):
+		content = []
+		additions = 0
+		deletions = 0
+		with open(file_name) as f:
+			content = f.readlines()
+		content = [x.strip() for x in content]
+		blocks = {}
+		currentPrevState = {}
+		aiActions = {}
+		thisSequence = []
+		if len(content) > 0 and "Start" in content[0]:
+			playerControl = True
+			designMode = True
+			lastHit = 0
+
+			for line in content:
+				if not designMode and lastHit > 0:
+					# Check if still out of design mode
+					splits = line.split("time = ")
+					thisTime = float(splits[-1])
+					if thisTime > lastHit:
+						designMode = True
+
+				if "Added" in line and " at " in line:
+					subline = line[6:]
+					atStart = subline.find(" at ")
+					nameOfAddition = subline[:atStart]
+
+					subline = subline[atStart + 4:]
+					indexTimeSplit = subline.split(":  ")
+					indexString = indexTimeSplit[0]
+					indexSplit = indexString.split(", ")
+					trueTime = float(indexTimeSplit[1][7:])
+					x = int(indexSplit[0])
+					y = int(indexSplit[1])
+
+					if designMode:
+						if playerControl:
+							if x in blocks.keys() and y in blocks[x].keys() and blocks[x][y][allNames.index(nameOfAddition)] > 0:
+								# Player Removed
+								blocks[x][y][allNames.index(nameOfAddition)] = 0
+								if x in aiActions.keys() and y in aiActions[x].keys() and aiActions[x][y][
+									allNames.index(nameOfAddition)] > 0:
+									totalDeletions += 1
+							else:
+								# Player Added
+								if not x in blocks.keys():
+									blocks[x] = {}
+								if not y in blocks[x].keys():
+									blocks[x][y] = [0] * len(allNames)
+								blocks[x][y][allNames.index(nameOfAddition)] = 1
+						else:
+							if not x in blocks.keys() or not y in blocks[x].keys() or not blocks[x][y] == 1:
+								if not x in aiActions.keys():
+									aiActions[x] = {}
+								if not y in aiActions[x].keys():
+									aiActions[x][y] = [0] * len(allNames)
+								aiActions[x][y][allNames.index(nameOfAddition)] = 1
+								# Bot Added
+								if not x in blocks.keys():
+									blocks[x] = {}
+								if not y in blocks[x].keys():
+									blocks[x][y] = [0] * len(allNames)
+								totalAdditions += 1
+								blocks[x][y][allNames.index(nameOfAddition)] = 1
+
+
+				# STUDY TWO DATA ADDITION: We need to account for these actually have "removed" in their data
+				elif "Remove" in line and " at " in line:
+					subline = line[7:]
+					atStart = subline.find(" at ")
+					nameOfRemoval = subline[:atStart]
+
+					subline = subline[atStart + 4:]
+					indexTimeSplit = subline.split(":  ")
+					indexString = indexTimeSplit[0]
+					indexSplit = indexString.split(", ")
+					trueTime = float(indexTimeSplit[1][7:])
+					x = int(indexSplit[0])
+					y = int(indexSplit[1])
+
+					if designMode:
+						if playerControl:
+							if x in blocks.keys() and y in blocks[x].keys() and blocks[x][y][allNames.index(nameOfRemoval)] > 0:
+								# Player Removed
+								blocks[x][y][allNames.index(nameOfRemoval)] = 0
+								if x in aiActions.keys() and y in aiActions[x].keys() and aiActions[x][y][
+									allNames.index(nameOfRemoval)] > 0:
+									totalDeletions += 1
+				elif "Ended Turn" in line:
+					s1 = dict(currentPrevState)
+					a1 = dict(aiActions)
+					s2 = dict(blocks)
+					thisSequence.append([s1, a1, s2])
+
+					# totalInteractions+=1
+					playerControl = False
+					# freeze current prev state
+					currentPrevState = dict(blocks)
+					aiActions = {}  # erase prior AI actions
+				elif "Player Turn" in line:
+					playerControl = True
+				elif "Starting Run" in line:
+					designMode = False
+					lastHit = 0
+				elif "Grid Cleared" in line and not designMode:
+					splits = line.split("time = ")
+					lastHit = float(splits[-1])
+		if not len(aiActions.keys()) == 0:
+			# Final state
+			s1 = dict(currentPrevState)
+			a1 = dict(aiActions)
+			s2 = dict(blocks)
+			thisSequence.append([s1, a1, s2])
+		sequences[file_name.relative_to(data_path)] = thisSequence
+	return sequences
+def extraction_sequences():
+	sequences = {}
 	levels = extract_levels() # Don't specify anything so that it'll grab every level, we filter out testNames later
 	for file_name in levels:
 		level = levels[file_name]
@@ -73,7 +192,18 @@ def load_training_examples_by_player(finalScores):
 			a1 = to_vectors(level["ai_actions"][turn])
 			s2 = to_vectors(level["state"][turn])
 			thisSequence.append([s1, a1, s2])
-
+		sequences[file_name] = thisSequence
+	return sequences
+def load_training_examples_by_player(finalScores):
+	"""
+	taken from yalini_test.py / test.py
+	"""
+	gamma = 0.1
+	SARSAS = []
+	trainingExamplesByPlayer = {}
+	sequences = old_parse_logs() if OLD_PARSER else extraction_sequences()
+	for file_name in sequences:
+		thisSequence = sequences[file_name]
 		if len(thisSequence) > 0:
 			# Determine training values
 			playerID = file_name.stem
@@ -223,7 +353,10 @@ def construct_training_windows(finalTrainingSet):
 				if midPoint + 20 >= full_map_width:
 					midPoint -= (midPoint + 20) - full_map_width
 				if midPoint - 20 < 0:
-					midPoint = 20#+= -1 * midPoint - 20 [OLD THAT IM CHANGING]
+					if OLD_PARSER:
+						midPoint += -1 * midPoint - 20
+					else:
+						midPoint = 20
 				finalx = []
 				finaly = []
 				for x in range(midPoint - 20, midPoint + 20):
