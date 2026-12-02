@@ -163,6 +163,39 @@ def partner_test(player_rows: list[list]) -> list:
 	p_value = wilcoxon(shares_a, shares_b).pvalue if a_better + b_better > 0 else 1.0
 	return [len(shares_a), a_better, b_better, p_value]
 
+def completes(pattern: list[dict], world: set[tuple[str, int, int]], suggested: set[tuple[str, int, int]]) -> bool:
+	# Check if this pattern would complete a suggestion anywhere
+	tiles = world | suggested
+	for name, x, y in suggested:
+		for obj in pattern:
+			if obj["name"] != name: continue
+			anchor_x = x - obj["coords"][0]
+			anchor_y = y - obj["coords"][1]
+			if all((other["name"], anchor_x + other["coords"][0], anchor_y + other["coords"][1]) in tiles for other in pattern):
+				return True
+	return False
+
+def selection_usage(recording: dict[str, dict[int, dict]], key: str, suggestions_from: dict[str, dict[int, dict]] | None = None) -> dict:
+	# check for every selection thats been made if it finished a selection on any turn
+	if suggestions_from is None:
+		suggestions_from = recording
+	counts = {"positive": [0, 0], "negative": [0, 0]}
+	player_counts: dict[str, dict[str, list[int]]] = {} # same thing per player, for the significance test
+	for level in recording:
+		for turn in recording[level]:
+			row = recording[level][turn]
+			world = to_set(row["world"])
+			suggested = to_set(suggestions_from[level][turn][key])
+			for selection in row["selections"]:
+				name = "positive" if selection["positive"] else "negative"
+				player = player_counts.setdefault(player_of(level), {}).setdefault(name, [0, 0])
+				counts[name][0] += 1
+				player[0] += 1
+				if completes(selection["objects"], world, suggested):
+					counts[name][1] += 1
+					player[1] += 1
+	return {"counts": counts, "players": player_counts}
+
 def main():
 	parser = argparse.ArgumentParser(description="Evaluates jsonl files of Morai Maker simulations")
 	parser.add_argument("-o", "--output", required=False, help="Output results file name", default="evaluation_results")
@@ -171,14 +204,15 @@ def main():
 	parser.add_argument("--difference", action="store_true", help="Compare the files to each other and to the original AI")
 	parser.add_argument("--goodness", action="store_true", help="Check how much of each file's suggestions ended up in the level")
 	parser.add_argument("--badness", action="store_true", help="Check how much of each file's suggestions the user removed")
+	parser.add_argument("--selections", action="store_true", help="Check if earlier selections show up in later suggestions")
 	
 	args = parser.parse_args()
 	
 	labels = args.labels if args.labels else args.files
 	if len(labels) != len(args.files):
 		parser.error("Need as many labels as files")
-	if not args.difference and not args.goodness and not args.badness:
-		parser.error("Pick --difference, --goodness or --badness")
+	if not args.difference and not args.goodness and not args.badness and not args.selections:
+		parser.error("Pick --difference, --goodness, --badness or --selections")
 	
 	recordings = {}
 	
@@ -261,6 +295,29 @@ def main():
 			with open(args.output + "_players.csv", "w", newline="") as output_file:
 				csv.writer(output_file).writerows(player_rows)
 			print("Saved " + args.output + "_players.csv")
+
+	if args.selections:
+		# Do selections actually show up lol
+		# also have baselines to prove that it's not just luck
+		selection_rows: list = [["Label", "Baseline", "Type", "Active Selections", "Completed Share", "Baseline Completed Share", "Players", "Model Higher", "Baseline Higher", "P-Value"]]
+		for label, recording in recordings.items():
+			# Files without any selections are only used as baselines (.get because older recordings dont have the field at all)
+			if not any(recording[level][turn].get("selections") for level in recording for turn in recording[level]): continue
+			model_usage = selection_usage(recording, "model")
+			baselines = {"Original Morai Maker AI": selection_usage(recording, "ai")}
+			for other in recordings:
+				if other != label and same_weights(recording, recordings[other], "model"):
+					baselines[other] = selection_usage(recording, "model", recordings[other])
+			for baseline, baseline_usage in baselines.items():
+				for name in ["positive", "negative"]:
+					active, completed = model_usage["counts"][name]
+					baseline_completed = baseline_usage["counts"][name][1]
+					test = partner_test(compare_players(model_usage, baseline_usage, name))
+					selection_rows.append([label, baseline, name.capitalize(), active, completed / active if active > 0 else "", baseline_completed / active if active > 0 else ""] + test)
+
+		with open(args.output + "_selections.csv", "w", newline="") as output_file:
+			csv.writer(output_file).writerows(selection_rows)
+		print("Saved " + args.output + "_selections.csv")
 
 if __name__ == '__main__':
 	main()

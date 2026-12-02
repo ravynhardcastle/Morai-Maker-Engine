@@ -180,7 +180,10 @@ def main():
 				if args.output != "":
 					records.write(json.dumps({"level": str(level_name), "turn": turn, "camera": server_state.thisStartX,
 											  "model": model_suggestions, "model_top": model_top, "ai": to_list(ai_actions), "ai_accepted": to_list(ai_accepteds), "ai_removed": to_list(ai_removals),
-											  "player_added": to_list(player_actions), "player_removed": to_list(player_removals), "final_level": to_list(final_level)}) + "\n")
+											  "player_added": to_list(player_actions), "player_removed": to_list(player_removals), "final_level": to_list(final_level),
+											  "world": [{"name": name, "coords": (x, y)} for name, layer, x, y in server_state.world],
+											  "selections": [{"positive": selection.strength > 0, "objects": [{"name": obj["name"], "coords": obj["coords"]} for obj in selection.objects if obj["name"] != "EMPTY"]}
+															 for selection in server_state.selection_cache if selection.strength != 0]}) + "\n")
 				server_send_actions(ai_actions, True)
 				print("AI")
 				if args.slow:
