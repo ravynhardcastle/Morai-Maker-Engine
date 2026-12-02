@@ -103,11 +103,18 @@ def goodness(recording: dict[str, dict[int, dict]], key: str, partners: list[dic
 
 	turns = 0
 	for level in recording:
+		# all removals for every turn so we can check if we placed objects that have been or will be removed
+		removals = {turn: to_set(recording[level][turn]["player_removed"]) for turn in recording[level]}
 		for turn in recording[level]:
 			row = recording[level][turn]
 			suggested = to_set(row[key])
 			if len(suggested) == 0: continue
 			turns += 1
+			removed_later = set().union(*[removals[other] for other in removals if other >= turn])
+			removed_before = set().union(*[removals[other] for other in removals if other < turn])
+			count("removed later", suggested, removed_later)
+			count("removed before", suggested, removed_before)
+			count("removed ever", suggested, removed_later | removed_before)
 			final = to_set(row["final_level"])
 			after = next_state(row)
 			ground = {tile for tile in suggested if tile[0] == "Ground"}
@@ -124,6 +131,8 @@ def goodness(recording: dict[str, dict[int, dict]], key: str, partners: list[dic
 					unique -= to_set(partner[level][turn][key])
 				count("unique final", unique, final)
 				count("unique next", unique, after)
+				count("unique removed later", unique, removed_later)
+				count("unique removed ever", unique, removed_later | removed_before)
 
 	result: dict = {"players": player_counts, "turns": turns, "suggested": counts["final"][0], "unique suggested": counts["unique final"][0] if "unique final" in counts else ""}
 	for name in counts:
@@ -161,14 +170,15 @@ def main():
 	parser.add_argument("-l", "--labels", required=False, nargs="+", help="Readable label of every file")
 	parser.add_argument("--difference", action="store_true", help="Compare the files to each other and to the original AI")
 	parser.add_argument("--goodness", action="store_true", help="Check how much of each file's suggestions ended up in the level")
+	parser.add_argument("--badness", action="store_true", help="Check how much of each file's suggestions the user removed")
 	
 	args = parser.parse_args()
 	
 	labels = args.labels if args.labels else args.files
 	if len(labels) != len(args.files):
 		parser.error("Need as many labels as files")
-	if not args.difference and not args.goodness:
-		parser.error("Pick --difference or --goodness")
+	if not args.difference and not args.goodness and not args.badness:
+		parser.error("Pick --difference, --goodness or --badness")
 	
 	recordings = {}
 	
@@ -195,27 +205,42 @@ def main():
 			csv.writer(output_file).writerows(rows)
 		print("Saved " + args.output + "_difference.csv")
 
-	if args.goodness:
-		goodness_rows = [["Label", "Turns", "Suggestions", "Final Level", "Next Turn", "Unique Suggestions", "Unique Final Level", "Unique Next Turn", "Ground Final Level", "Other Final Level", "Ground Next Turn", "Other Next Turn"]]
-
-		def add_goodness_row(label: str, result: dict):
-			goodness_rows.append([label, result["turns"], result["suggested"], result["final"], result["next"], result["unique suggested"], result.get("unique final", ""), result.get("unique next", ""), result["ground final"], result["other final"], result["ground next"], result["other next"]])
-
+	if args.goodness or args.badness:
 		# AI is the same in every file so just add from any
-		add_goodness_row("Original Morai Maker AI", goodness(list(recordings.values())[0], "ai", []))
+		results = {"Original Morai Maker AI": goodness(list(recordings.values())[0], "ai", [])}
 		for label, recording in recordings.items():
 			# We check for same weights which means we're comparing parameters (in this case selections vs no selections but maybe this compares other things later)
 			partners = [recordings[other] for other in recordings if other != label and same_weights(recording, recordings[other], "model")]
-			add_goodness_row(label, goodness(recording, "model", partners))
+			results[label] = goodness(recording, "model", partners)
 
-		with open(args.output + "_goodness.csv", "w", newline="") as output_file:
-			csv.writer(output_file).writerows(goodness_rows)
-		print("Saved " + args.output + "_goodness.csv")
-
+		if args.goodness:
+			goodness_rows = [["Label", "Turns", "Suggestions", "Final Level", "Next Turn", "Unique Suggestions", "Unique Final Level", "Unique Next Turn", "Ground Final Level", "Other Final Level", "Ground Next Turn", "Other Next Turn"]]
+			for label, result in results.items():
+				goodness_rows.append([label, result["turns"], result["suggested"], result["final"], result["next"], result["unique suggested"], result.get("unique final", ""), result.get("unique next", ""), result["ground final"], result["other final"], result["ground next"], result["other next"]])
+	
+			with open(args.output + "_goodness.csv", "w", newline="") as output_file:
+				csv.writer(output_file).writerows(goodness_rows)
+			print("Saved " + args.output + "_goodness.csv")
+	
+		if args.badness:
+			# Lower is better here
+			badness_rows = [["Label", "Turns", "Suggestions", "Removed Later", "Removed Before", "Removed Ever", "Unique Suggestions", "Unique Removed Later", "Unique Removed Ever"]]
+			for label, result in results.items():
+				badness_rows.append([label, result["turns"], result["suggested"], result["removed later"], result["removed before"], result["removed ever"], result["unique suggested"], result.get("unique removed later", ""), result.get("unique removed ever", "")])
+	
+			with open(args.output + "_badness.csv", "w", newline="") as output_file:
+				csv.writer(output_file).writerows(badness_rows)
+			print("Saved " + args.output + "_badness.csv")
+	
 		# per player goodness selection vs no selections
-		measures = {"final": "Final Level", "next": "Next Turn", "unique final": "Unique Final Level", "unique next": "Unique Next Turn",
-					"ground final": "Ground Final Level", "other final": "Other Final Level", "ground next": "Ground Next Turn", "other next": "Other Next Turn"}
-		significance_rows = [["Label A", "Label B", "Measure", "Players", "A Better", "B Better", "P-Value"]]
+		measures = {}
+		if args.goodness:
+			measures.update({"final": "Final Level", "next": "Next Turn", "unique final": "Unique Final Level", "unique next": "Unique Next Turn",
+							 "ground final": "Ground Final Level", "other final": "Other Final Level", "ground next": "Ground Next Turn", "other next": "Other Next Turn"})
+		if args.badness:
+			measures.update({"removed later": "Removed Later", "removed before": "Removed Before", "removed ever": "Removed Ever",
+							 "unique removed later": "Unique Removed Later", "unique removed ever": "Unique Removed Ever"})
+		significance_rows = [["Label A", "Label B", "Measure", "Players", "A Higher", "B Higher", "P-Value"]]
 		player_rows = [["Label A", "Label B", "Player", "A Final Level", "B Final Level", "Result"]]
 		for i in range(len(labels)):
 			for j in range(i + 1, len(labels)):
@@ -232,9 +257,10 @@ def main():
 			csv.writer(output_file).writerows(significance_rows)
 		print("Saved " + args.output + "_significance.csv")
 
-		with open(args.output + "_players.csv", "w", newline="") as output_file:
-			csv.writer(output_file).writerows(player_rows)
-		print("Saved " + args.output + "_players.csv")
+		if args.goodness:
+			with open(args.output + "_players.csv", "w", newline="") as output_file:
+				csv.writer(output_file).writerows(player_rows)
+			print("Saved " + args.output + "_players.csv")
 
 if __name__ == '__main__':
 	main()
