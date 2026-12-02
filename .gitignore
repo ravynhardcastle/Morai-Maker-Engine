@@ -30,3 +30,4 @@ Pretraining/*
 !*/.gdignore
 *.jsonl
 *.weights.h5
+Model/*.csv
