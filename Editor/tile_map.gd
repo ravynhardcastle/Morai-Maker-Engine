@@ -32,6 +32,22 @@ var selection_start: Vector2i
 var selection_end: Vector2i
 var selections: Array[Dictionary] # Dictionary is like "selection": Rect2i "positive": bool
 
+const VGLC_MAPPINGS: Dictionary[String, String] = {
+	"X" : "Ground",
+	"S" : "Block",
+	"-" : "",
+	"?" : "Question",
+	"Q" : "Question", # TODO: Change whats in the question block
+	"E" : "Goomba",
+	"<" : "Pipe",
+	">" : "",
+	"[" : "PipeBody",
+	"]" : "",
+	"o" : "Coin",
+	"B" : "CannonTop",
+	"b" : "CannonBody"
+}
+
 var scene_info_cache: Dictionary # Dictionary[PackedScene, {size: Vector2i, name: StringName}]
 var select_pos: Vector2i: # the grid position you have selected
 	set(value):
@@ -165,14 +181,59 @@ func _on_load_button_pressed() -> void:
 
 func _on_open_file_file_selected(path: String) -> void:
 	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
-	var size: PackedStringArray = file.get_csv_line()
-	if size.size() != 2: return # Not a size
-	level_resize(size[0].to_int(), size[1].to_int())
-	clear()
-	while file.get_position() < file.get_length():
-		var object: PackedStringArray = file.get_csv_line()
-		if object.size() != 5: return # Not an object
-		place_object(object[0], Vector2i(object[1].to_int(), size[1].to_int() - 1 - object[2].to_int()))
+	var contents: String = file.get_as_text()
+	var rows : PackedStringArray = contents.split("\n", true)
+	if path.get_extension() == "csv":
+		var size: PackedStringArray = file.get_csv_line()
+		if size.size() != 2: return # Not a size
+		level_resize(size[0].to_int(), size[1].to_int())
+		clear()
+		while file.get_position() < file.get_length():
+			var object: PackedStringArray = file.get_csv_line()
+			if object.size() != 5: return # Not an object
+			place_object(object[0], Vector2i(object[1].to_int(), size[1].to_int() - 1 - object[2].to_int()))
+	else:
+		# VGLC data
+		if rows.size() < 1: return
+		if rows[0].length() < 1: return
+		level_resize(rows[0].length(), rows.size())
+		clear()
+		var level_grid: Array[Array]
+		level_grid.resize(rows[0].length())
+		for y in level_grid:
+			y.resize(rows.size() - 1)
+		for y in rows.size():
+			for x in rows[y].length():
+				var tile: String = rows[y][x]
+				level_grid[x][y] = VGLC_MAPPINGS[tile]
+				
+		for x: int in level_grid.size():
+			for y: int in level_grid[x].size():
+				var og_object: String = VGLC_MAPPINGS[rows[y][x]]
+				
+				if og_object == "Pipe":
+					# Pipes are originated in the bottom left and are 2x2, so the PipeBody below should really just be Pipe
+					# Keep in mind that the right side of pipes is bound to "" so we only need to do this check
+					level_grid[x][y] = ""
+					level_grid[x][y+1] = "Pipe"
+				if og_object == "CannonTop":
+					# Cannons are 1x2 or 1x1 so we need to figure out which they are here
+					if y == level_grid[x].size() - 1:
+						level_grid[x][y] = "SmallCannon"
+						continue
+					var og_below: String = VGLC_MAPPINGS[rows[y+1][x]]
+					if og_below != "CannonBody":
+						level_grid[x][y] = "SmallCannon"
+						continue
+					else:
+						level_grid[x][y] = ""
+						level_grid[x][y+1] = "Cannon"
+						
+		for x in level_grid.size():
+			for y in level_grid[x].size():
+				var object: String = level_grid[x][y]
+				if object and object != "":
+					place_object(level_grid[x][y], Vector2i(x, y + 1)) # VGLC levels don't represent the bottom tile for some reason
 
 func _on_clear_button_pressed() -> void:
 	clear()

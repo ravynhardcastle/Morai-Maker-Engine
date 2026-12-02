@@ -26,6 +26,7 @@ export_credentials.cfg
 *.translation
 
 Levels/*.csv
+Levels/*.txt
 Pretraining/*
 !*/.gdignore
 *.jsonl
