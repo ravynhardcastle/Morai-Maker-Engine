@@ -13,13 +13,15 @@ def same_weights(a: dict[str, dict[int, dict]], b: dict[str, dict[int, dict]], k
 			return False
 	return True
 
-def load(file_name: str) -> dict[str, dict[int, dict]]:
+def load(file_name: str, study_two_only: bool) -> dict[str, dict[int, dict]]:
 	recording: dict[str, dict[int, dict]] = {}
 	with (open(file_name, "r")) as file:
 		for line in file:
 			if not line.strip():
 				continue
 			row = json.loads(line)
+			if study_two_only and not Path(row["level"]).stem.startswith("3"): continue
+			
 			recording.setdefault(row["level"], {})[row["turn"]] = row
 	return recording
 
@@ -205,6 +207,7 @@ def main():
 	parser.add_argument("--goodness", action="store_true", help="Check how much of each file's suggestions ended up in the level")
 	parser.add_argument("--badness", action="store_true", help="Check how much of each file's suggestions the user removed")
 	parser.add_argument("--selections", action="store_true", help="Check if earlier selections show up in later suggestions")
+	parser.add_argument("--study_two", action="store_true", help="Filter to only use study 2 data")
 	
 	args = parser.parse_args()
 	
@@ -217,7 +220,7 @@ def main():
 	recordings = {}
 	
 	for file_name, label in zip(args.files, labels):
-		recordings[label] = load(file_name)
+		recordings[label] = load(file_name, args.study_two)
 
 	if args.difference:
 		types = {"model": "Model", "model_top": "Model Top"}
