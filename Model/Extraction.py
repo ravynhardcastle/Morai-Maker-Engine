@@ -7,7 +7,7 @@ import copy
 # ————— CONSTANTS ————— #
 # data 1
 data_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "Log Data"
-testNames = ['0215', '1206', '2114', '2005', '1204', '2101', '2001', '1200', '1002', '1203', '0103', '3310', '0114',  '0200', '3313', '2112', '2111', '1111', '0213', '0110']
+testNames = ['0215', '1206', '2114', '2005', '1204', '2101', '2001', '1200', '1002', '1203', '0103', '3310', '0114',  '0200', '3312', '2112', '2111', '1111', '0213', '0110']
 
 scores_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "totalResults.csv"
 # ————— END CONSTANTS ————— #
