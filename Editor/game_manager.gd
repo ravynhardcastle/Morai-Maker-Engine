@@ -20,6 +20,7 @@ signal receive_removal(tile: StringName, coords: Vector2i)
 signal receive_camera(x: int)
 signal receive_selection(rect: Rect2i, positive: bool, guess: bool) # Guess is whether or not it's sent from eval
 signal receive_clear_selections
+signal receive_resize(size: Vector2i)
 var last_suggestion: Array[Dictionary] # Most recent suggestion given
 
 signal end_turn
@@ -93,6 +94,9 @@ func _process(_delta: float) -> void:
 		
 		var clear_selections = data.get("clear_selections")
 		if clear_selections: receive_clear_selections.emit()
+		
+		var resize_python: Array = data.get("resize")
+		if resize_python: receive_resize.emit(Vector2i(resize_python[0], resize_python[1]))
 	else:
 		print("[Client] Failed to read server sent data")
 		

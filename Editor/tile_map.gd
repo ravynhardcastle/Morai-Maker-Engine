@@ -1,5 +1,9 @@
 extends Node2D
 
+signal level_resized(size: Vector2i)
+
+const MIN_WIDTH: int = 40
+
 @export var layers: Array[TileMapLayer]
 @export var camera: Camera2D
 @export var grid: Node2D
@@ -12,6 +16,7 @@ extends Node2D
 @export var error_highlight: AnimationPlayer
 @export var error_cooldown: Timer
 @export var selecting_box: Node2D
+@export var background: ColorRect
 @export var name_popup: PopupPanel
 @export var file_name: LineEdit
 @export var save_file: FileDialog
@@ -131,6 +136,7 @@ func _ready() -> void:
 	Game.clear.connect(clear)
 	Game.receive_selection.connect(finish_selection)
 	Game.receive_clear_selections.connect(clear_selections)
+	Game.receive_resize.connect(_on_receive_resize)
 
 func _physics_process(_delta: float) -> void:
 	# Highlight the tile / semantic object you're selecting
@@ -149,10 +155,11 @@ func _process(delta: float) -> void:
 			var ratio_below: float = clamp(1 - (ratio * (1 / (1 - camera.drag_left_margin))), 0, 1)
 			if ratio_below >= 1: ratio_below = 2 # double move speed at max
 			camera.move_local_x(-camera_move_speed * delta * ratio_below)
-		camera.position = clamp(camera.position, Vector2(camera.limit_left, camera.limit_top), Vector2((camera.limit_right - camera.get_viewport_rect().size.x)/scale.x, 0))
+		var max_camera_x := maxf((camera.limit_right - camera.get_viewport_rect().size.x) / scale.x, camera.limit_left) # so max can't be smaller than min
+		camera.position = clamp(camera.position, Vector2(camera.limit_left, camera.limit_top), Vector2(max_camera_x, 0))
 
 	camera_selection_sprite.queue_redraw()
-	camera_selection_sprite.position = ((camera.get_screen_center_position() - camera.get_viewport_rect().size / 2) - Vector2(tile_size * 3, tile_size/2)) / (scale * 2)
+	camera_selection_sprite.position = ((camera.get_screen_center_position() - camera.get_viewport_rect().size * 0.5) - Vector2(tile_size * 3, tile_size *  0.5)) / (scale * 2)
 
 	if selecting:
 		var mouse: Vector2 = floor(get_global_mouse_position() / scale / tile_size)
@@ -186,8 +193,8 @@ func _on_open_file_file_selected(path: String) -> void:
 	if path.get_extension() == "csv":
 		var size: PackedStringArray = file.get_csv_line()
 		if size.size() != 2: return # Not a size
-		level_resize(size[0].to_int(), size[1].to_int())
 		clear()
+		level_resize(size[0].to_int(), size[1].to_int())
 		while file.get_position() < file.get_length():
 			var object: PackedStringArray = file.get_csv_line()
 			if object.size() != 5: return # Not an object
@@ -196,8 +203,8 @@ func _on_open_file_file_selected(path: String) -> void:
 		# VGLC data
 		if rows.size() < 1: return
 		if rows[0].length() < 1: return
-		level_resize(rows[0].length(), rows.size())
 		clear()
+		level_resize(rows[0].length(), rows.size())
 		var level_grid: Array[Array]
 		level_grid.resize(rows[0].length())
 		for y in level_grid:
@@ -616,6 +623,60 @@ func save_level(directory: String) -> bool: # true if succeeds, false if fails
 	file.store_string(objects_csv_string)
 	return true
 
-func level_resize(x: int, y: int):
-	# TODO: change level from the 100x15 default size
-	pass
+func level_resize(width: int, _height: int):
+	# Currently this only actually supports width changes, mostly because height changes would require changing the interface
+	width = maxi(width, MIN_WIDTH)
+	
+	var old_width: int = grid_size.x
+	if width == old_width: return
+	
+	for x in range(width, old_width):
+		for y in grid_size.y:
+			# go through the occupied grid to do this so we can grab things that are only partly in the end even if their origin isnt there
+			delete_object(occupied_fg_grid[x][y])
+			delete_object(occupied_bg_grid[x][y])
+
+	var _boundary_cells: Callable = func(x: int, rows: Rect2i) -> Array[Dictionary]:
+		var cells: Array[Dictionary] = []
+		for y in range(rows.position.y, rows.end.y):
+			var coords := Vector2i(x, y)
+			var data := fg_layer.get_cell_tile_data(coords)
+			if data and data.get_custom_data("Boundary"):
+				cells.append({"y": y, "source": fg_layer.get_cell_source_id(coords),
+					"atlas": fg_layer.get_cell_atlas_coords(coords), "alt": fg_layer.get_cell_alternative_tile(coords)})
+		return cells
+			
+	# reposition the boundary wall
+	var rows: Rect2i = fg_layer.get_used_rect()
+	var wall: Array[Dictionary] = _boundary_cells.call(old_width, rows)
+	var filler: Array[Dictionary] = _boundary_cells.call(old_width - 1, rows)
+	for x in range(mini(old_width, width), old_width + 1):
+		for y in range(rows.position.y, rows.end.y):
+			fg_layer.erase_cell(Vector2i(x, y))
+	for x in range(old_width, width):
+		for cell in filler:
+			fg_layer.set_cell(Vector2i(x, cell.y), cell.source, cell.atlas, cell.alt)
+	for cell in wall:
+		fg_layer.set_cell(Vector2i(width, cell.y), cell.source, cell.atlas, cell.alt)
+	
+	# resize occupied grids
+	grid_size.x = width
+	for occupied in [occupied_fg_grid, occupied_bg_grid]:
+		occupied.resize(width)
+		for x in range(old_width, width):
+			var column: Array = []
+			column.resize(grid_size.y)
+			column.fill(-1)
+			occupied[x] = column
+			
+	# misc
+	camera.limit_right += int((width - old_width) * tile_size * scale.x)
+	background.size.x += (width - old_width) * tile_size * scale.x / background.get_global_transform().get_scale().x
+	Game.grid_size = grid_size
+	clear_selections()
+	grid.queue_redraw()
+	level_resized.emit(width)
+	
+func _on_receive_resize(size: Vector2i) -> void:
+	clear()
+	level_resize(size.x, size.y)

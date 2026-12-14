@@ -155,6 +155,7 @@ def main():
 			variable.assign(value)
 		server_state = ServerState(object_sizes=server_state.object_sizes, object_layers=server_state.object_layers)
 		server_send({"clear": True}, conn)
+		server_send({"resize": LEVEL_WIDTH}, conn)
 
 		level = levels[level_name]
 		final_level: dict[int, dict[int, list[int]]] = level["final_level"]

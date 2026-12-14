@@ -15,7 +15,8 @@
 [ext_resource type="StyleBox" uid="uid://c24ws5cfu3a6y" path="res://Assets/Themes/save_button.tres" id="13_a83es"]
 [ext_resource type="Texture2D" uid="uid://bw5vm0omollix" path="res://Assets/Sprites/UI/buttonLong_grey_pressed.png" id="14_p646r"]
 
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_xkd0q"]
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_1wvao"]
+bg_color = Color(0, 0, 0, 1)
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_ux1dr"]
 bg_color = Color(0, 0, 0, 1)
@@ -162,19 +163,14 @@ theme_override_styles/panel = ExtResource("1_o8ses")
 [node name="BottomDisplay" type="HBoxContainer" parent="UserInterface/BottomContainer" unique_id=1162005792]
 layout_mode = 2
 
-[node name="PanelContainer" type="PanelContainer" parent="UserInterface/BottomContainer/BottomDisplay" unique_id=2132904139]
-layout_mode = 2
-offset_transform_enabled = true
-offset_transform_visual_only = false
-theme_override_styles/panel = SubResource("StyleBoxEmpty_xkd0q")
-
-[node name="SelectionMinimap" type="VBoxContainer" parent="UserInterface/BottomContainer/BottomDisplay/PanelContainer" unique_id=161993006]
+[node name="SelectionMinimap" type="VBoxContainer" parent="UserInterface/BottomContainer/BottomDisplay" unique_id=161993006]
 custom_minimum_size = Vector2(0, 228)
 layout_mode = 2
 size_flags_vertical = 0
 theme_override_constants/separation = 0
 
-[node name="Selection" type="Button" parent="UserInterface/BottomContainer/BottomDisplay/PanelContainer/SelectionMinimap" unique_id=594521793]
+[node name="Selection" type="Button" parent="UserInterface/BottomContainer/BottomDisplay/SelectionMinimap" unique_id=594521793]
+visible = false
 texture_filter = 1
 layout_mode = 2
 size_flags_horizontal = 3
@@ -184,7 +180,14 @@ text = "Preference Selection"
 icon = ExtResource("5_i43t3")
 expand_icon = true
 
-[node name="MinimapContainer" type="SubViewportContainer" parent="UserInterface/BottomContainer/BottomDisplay/PanelContainer/SelectionMinimap" unique_id=1562624181]
+[node name="MinimapCenter" type="PanelContainer" parent="UserInterface/BottomContainer/BottomDisplay/SelectionMinimap" unique_id=1634020620]
+custom_minimum_size = Vector2(0, 177)
+custom_maximum_size = Vector2(-1, 288)
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_styles/panel = SubResource("StyleBoxFlat_1wvao")
+
+[node name="MinimapContainer" type="SubViewportContainer" parent="UserInterface/BottomContainer/BottomDisplay/SelectionMinimap/MinimapCenter" unique_id=1562624181]
 texture_filter = 6
 custom_minimum_size = Vector2(456, 177)
 custom_maximum_size = Vector2(456, 177)
@@ -192,18 +195,18 @@ clip_contents = true
 layout_mode = 2
 size_flags_vertical = 4
 
-[node name="MinimapViewport" type="SubViewport" parent="UserInterface/BottomContainer/BottomDisplay/PanelContainer/SelectionMinimap/MinimapContainer" unique_id=1775675694]
+[node name="MinimapViewport" type="SubViewport" parent="UserInterface/BottomContainer/BottomDisplay/SelectionMinimap/MinimapCenter/MinimapContainer" unique_id=1775675694]
 handle_input_locally = false
 size = Vector2i(456, 228)
 render_target_update_mode = 4
 
-[node name="Minimap" type="Node2D" parent="UserInterface/BottomContainer/BottomDisplay/PanelContainer/SelectionMinimap/MinimapContainer/MinimapViewport" unique_id=1977828250 node_paths=PackedStringArray("tilemap", "viewport", "camera")]
+[node name="Minimap" type="Node2D" parent="UserInterface/BottomContainer/BottomDisplay/SelectionMinimap/MinimapCenter/MinimapContainer/MinimapViewport" unique_id=1977828250 node_paths=PackedStringArray("tilemap", "viewport", "camera")]
 script = ExtResource("4_rw8kj")
 tilemap = NodePath("../../../../../../../Game/Tiles/TileViewport/TileMap")
 viewport = NodePath("SubViewportContainer/MinimapRender")
 camera = NodePath("SubViewportContainer/MinimapRender/Camera")
 
-[node name="Background" type="ColorRect" parent="UserInterface/BottomContainer/BottomDisplay/PanelContainer/SelectionMinimap/MinimapContainer/MinimapViewport/Minimap" unique_id=1531157692]
+[node name="Background" type="ColorRect" parent="UserInterface/BottomContainer/BottomDisplay/SelectionMinimap/MinimapCenter/MinimapContainer/MinimapViewport/Minimap" unique_id=1531157692]
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
@@ -213,14 +216,14 @@ grow_horizontal = 2
 grow_vertical = 2
 color = Color(0, 0, 0, 1)
 
-[node name="SubViewportContainer" type="SubViewportContainer" parent="UserInterface/BottomContainer/BottomDisplay/PanelContainer/SelectionMinimap/MinimapContainer/MinimapViewport/Minimap" unique_id=2029496908]
+[node name="SubViewportContainer" type="SubViewportContainer" parent="UserInterface/BottomContainer/BottomDisplay/SelectionMinimap/MinimapCenter/MinimapContainer/MinimapViewport/Minimap" unique_id=2029496908]
 custom_minimum_size = Vector2(456, 177)
 custom_maximum_size = Vector2(456, 177)
 size_flags_horizontal = 3
 size_flags_vertical = 3
 stretch = true
 
-[node name="MinimapRender" type="SubViewport" parent="UserInterface/BottomContainer/BottomDisplay/PanelContainer/SelectionMinimap/MinimapContainer/MinimapViewport/Minimap/SubViewportContainer" unique_id=123478906]
+[node name="MinimapRender" type="SubViewport" parent="UserInterface/BottomContainer/BottomDisplay/SelectionMinimap/MinimapCenter/MinimapContainer/MinimapViewport/Minimap/SubViewportContainer" unique_id=123478906]
 disable_3d = true
 transparent_bg = true
 handle_input_locally = false
@@ -228,7 +231,7 @@ canvas_cull_mask = 4294967285
 size = Vector2i(456, 177)
 render_target_update_mode = 4
 
-[node name="Camera" type="Camera2D" parent="UserInterface/BottomContainer/BottomDisplay/PanelContainer/SelectionMinimap/MinimapContainer/MinimapViewport/Minimap/SubViewportContainer/MinimapRender" unique_id=979148093]
+[node name="Camera" type="Camera2D" parent="UserInterface/BottomContainer/BottomDisplay/SelectionMinimap/MinimapCenter/MinimapContainer/MinimapViewport/Minimap/SubViewportContainer/MinimapRender" unique_id=979148093]
 offset = Vector2(0, 400)
 
 [node name="Objects" type="VBoxContainer" parent="UserInterface/BottomContainer/BottomDisplay" unique_id=1623881114]
@@ -404,7 +407,7 @@ text = "Save"
 [connection signal="pressed" from="UserInterface/FileContainer/FileMargins/FileMenu/ClearButton" to="UserInterface/Game/Tiles/TileViewport/TileMap" method="_on_clear_button_pressed"]
 [connection signal="pressed" from="UserInterface/FileContainer/FileMargins/FileMenu/RemoveButton" to="UserInterface/Game/Tiles/TileViewport/TileMap" method="_on_remove_button_pressed"]
 [connection signal="pressed" from="UserInterface/FileContainer/FileMargins/FileMenu/EndButton" to="UserInterface/Game/Tiles/TileViewport/TileMap" method="_on_end_button_pressed"]
-[connection signal="toggled" from="UserInterface/BottomContainer/BottomDisplay/PanelContainer/SelectionMinimap/Selection" to="UserInterface/Game/Tiles/TileViewport/TileMap" method="_on_selection_toggled"]
+[connection signal="toggled" from="UserInterface/BottomContainer/BottomDisplay/SelectionMinimap/Selection" to="UserInterface/Game/Tiles/TileViewport/TileMap" method="_on_selection_toggled"]
 [connection signal="pressed" from="UserInterface/BottomContainer/BottomDisplay/EndTurnMenu/EndTurnButton" to="UserInterface/Game/Tiles/TileViewport/TileMap" method="_on_end_turn_button_pressed"]
 [connection signal="file_selected" from="SaveFile" to="UserInterface/Game/Tiles/TileViewport/TileMap" method="_on_save_file_file_selected"]
 [connection signal="file_selected" from="OpenFile" to="UserInterface/Game/Tiles/TileViewport/TileMap" method="_on_open_file_file_selected"]

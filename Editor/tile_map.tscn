@@ -95,7 +95,7 @@ _data = {
 [sub_resource type="CircleShape2D" id="CircleShape2D_ux1dr"]
 radius = 0.01
 
-[node name="TileMap" type="Node2D" unique_id=371769574 node_paths=PackedStringArray("layers", "camera", "grid", "camera_selection_sprite", "shadow_viewport", "shadow_rect", "selection_highlight", "cursor_collider", "error_highlight", "error_cooldown", "selecting_box")]
+[node name="TileMap" type="Node2D" unique_id=371769574 node_paths=PackedStringArray("layers", "camera", "grid", "camera_selection_sprite", "shadow_viewport", "shadow_rect", "selection_highlight", "cursor_collider", "error_highlight", "error_cooldown", "selecting_box", "background")]
 visibility_layer = 19
 texture_filter = 1
 scale = Vector2(3, 3)
@@ -112,6 +112,7 @@ cursor_collider = NodePath("Cursor")
 error_highlight = NodePath("SelectionHighlight/HighlightError")
 error_cooldown = NodePath("SelectionHighlight/ErorrCooldown")
 selecting_box = NodePath("SelectingBox")
+background = NodePath("Background")
 
 [node name="Camera" type="Camera2D" parent="." unique_id=1340960094]
 anchor_mode = 0
