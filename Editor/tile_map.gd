@@ -40,17 +40,55 @@ var selections: Array[Dictionary] # Dictionary is like "selection": Rect2i "posi
 const VGLC_MAPPINGS: Dictionary[String, String] = {
 	"X" : "Ground",
 	"S" : "Block",
-	"-" : "",
+	"-" : "", # Air
 	"?" : "Question",
 	"Q" : "Question", # TODO: Change whats in the question block
 	"E" : "Goomba",
 	"<" : "Pipe",
-	">" : "",
+	">" : "", # We ignore right side of pipes because our pipes are multi-tile
 	"[" : "PipeBody",
-	"]" : "",
+	"]" : "", # Same thing as above but for pipe body
 	"o" : "Coin",
-	"B" : "CannonTop",
-	"b" : "CannonBody"
+	"B" : "CannonTop", # Not a real object, we do processing
+	"b" : "CannonBody",
+	"x" : "" # Player Path, ignore
+}
+# VGLC processed above ^ below is multi-layer stuff v
+const VGLC_LAYER_MAPPINGS: Dictionary[String, String] = {
+	"x" : "", # This is for player paths, we can ignore this
+	"-" : "", # Air
+	"|": "FlagPole", # Not a real object, we do processing
+	"g": "Goomba",
+	"?": "Question",
+	"B": "Block",
+	"M": "Question", # TODO: Change whats in the question block
+	"#": "Ground",
+	"+": "", # TODO: Invisible 1up block
+	"[": "Pipe",
+	"]": "", # We ignore right side of pipes because our pipes are multi-tile
+	"O": "Block", # TODO: Coin brick
+	"*": "Block", # TODO: Star brick
+	"p": "PipeBody",
+	"P": "", # Same thing as above but for pipe body
+	"k": "Koopa",
+	"H": "Block", # TODO (maybe): Beanstalk brick
+	"V": "Plant",
+	"K": "Koopa", # TODO: Parakoopa
+	"Y": "", # TODO (maybe): Spring top
+	"y": "", # Spring bottom
+	"h": "", # TODO: Hammer Bros
+	"o": "Coin",
+	"l": "Lakitu",
+	"C": "CannonTop", # Not a real object, we do processing
+	"c": "CannonBody",
+	"t": "Hard Shell",
+	">": "Bar", # TODO: Left-right direction specified
+	"d": "Stair", # TODO: Upside down pipes, for Lost  Levels
+	"D": "Stair",
+	"{": "Stair",
+	"}": "Stair", # All upside down pipe data
+	"X": "Plant", # TODO: Upside down plant, for Lost Levels
+	"v": "Bar" # TODO: Up-down direction specified
 }
 
 var scene_info_cache: Dictionary # Dictionary[PackedScene, {size: Vector2i, name: StringName}]
@@ -189,7 +227,7 @@ func _on_load_button_pressed() -> void:
 func _on_open_file_file_selected(path: String) -> void:
 	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
 	var contents: String = file.get_as_text()
-	var rows : PackedStringArray = contents.split("\n", true)
+	var rows : PackedStringArray =  contents.replace("\r", "").strip_edges().split("\n")
 	if path.get_extension() == "csv":
 		var size: PackedStringArray = file.get_csv_line()
 		if size.size() != 2: return # Not a size
@@ -204,21 +242,52 @@ func _on_open_file_file_selected(path: String) -> void:
 		if rows.size() < 1: return
 		if rows[0].length() < 1: return
 		clear()
-		level_resize(rows[0].length(), rows.size())
+		level_resize(rows[0].length(), rows.size() + 1)
 		var level_grid: Array[Array]
 		level_grid.resize(rows[0].length())
 		for y in level_grid:
-			y.resize(rows.size() - 1)
+			y.resize(rows.size() + 1)
+		var mappings: Dictionary[String, String] = VGLC_MAPPINGS
+		for row in rows:
+			for x in row:
+				if not VGLC_MAPPINGS.has(x):
+					mappings = VGLC_LAYER_MAPPINGS
+					break
+		
 		for y in rows.size():
 			for x in rows[y].length():
 				var tile: String = rows[y][x]
-				level_grid[x][y] = VGLC_MAPPINGS[tile]
+				level_grid[x][y] = mappings[tile]
 				
 		for x: int in level_grid.size():
 			for y: int in level_grid[x].size():
-				var og_object: String = VGLC_MAPPINGS[rows[y][x]]
+				var og_object: String
+				var og_below: String
+				if y == level_grid[x].size() - 1:
+					og_object = mappings["-"]
+					og_below = og_object
+					var real_bottom: String = mappings[rows[y-1][x]]
+					if real_bottom == "Ground" or real_bottom == "Pipe" or real_bottom == "PipeBody":
+						og_object = real_bottom
+					level_grid[x][y] = og_object
+				elif y == level_grid[x].size() - 2:
+					og_object = mappings[rows[y][x]]
+					og_below = mappings["-"]
+					if og_object == "Ground":
+						og_below = "Ground"
+					elif og_object == "Pipe":
+						og_below = "PipeBody"
+				else:
+					og_object = mappings[rows[y][x]]
+					if og_object == "Ground" and mappings[rows[y - 1][x]] != "FlagPole": # Flag base is ground
+						og_object = "Stair"
+						level_grid[x][y] = "Stair"
+					og_below = mappings[rows[y+1][x]]
+					if y < level_grid[x].size() - 3:
+						if og_below == "Ground":
+							og_below = "Stair"
 				
-				if og_object == "Pipe":
+				if og_object == "Pipe" and og_below == "PipeBody":
 					# Pipes are originated in the bottom left and are 2x2, so the PipeBody below should really just be Pipe
 					# Keep in mind that the right side of pipes is bound to "" so we only need to do this check
 					level_grid[x][y] = ""
@@ -228,19 +297,25 @@ func _on_open_file_file_selected(path: String) -> void:
 					if y == level_grid[x].size() - 1:
 						level_grid[x][y] = "SmallCannon"
 						continue
-					var og_below: String = VGLC_MAPPINGS[rows[y+1][x]]
 					if og_below != "CannonBody":
 						level_grid[x][y] = "SmallCannon"
 						continue
 					else:
 						level_grid[x][y] = ""
 						level_grid[x][y+1] = "Cannon"
+				if og_object == "FlagPole":
+					level_grid[x][y] = ""
+					if og_below != "FlagPole":
+						level_grid[x][y+1] = "Flag"
+				if og_object == "Bar":
+					# We go top to bottom, left to right, so we can just delete the guy to the right
+					level_grid[x + 1][y] = ""
 						
 		for x in level_grid.size():
 			for y in level_grid[x].size():
 				var object: String = level_grid[x][y]
 				if object and object != "":
-					place_object(level_grid[x][y], Vector2i(x, y + 1)) # VGLC levels don't represent the bottom tile for some reason
+					place_object(level_grid[x][y], Vector2i(x, y)) # VGLC levels don't represent the bottom tile for some reason
 
 func _on_clear_button_pressed() -> void:
 	clear()
