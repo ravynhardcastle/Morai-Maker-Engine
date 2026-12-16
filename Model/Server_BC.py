@@ -30,15 +30,17 @@ from tile_config import allNames, actions
 class ServerConfig:
 	TCP_IP: str = '127.0.0.1' #localhost' (yeah this could stay local host, im just hard coding this for now)
 	TCP_PORT: int = 8039
-MODEL_PATH = Path(__file__).resolve().parent / "Server.weights.h5"
+MODEL_PATH = Path(__file__).resolve().parent / "Server_bc.weights.h5"
 only_use_seen_tiles = False
 map_length = 40  # Left to right
 map_height = 15  # Top to bottom
 minimumInteractionConfidence = 0.05
+maxPicks = 30
 
 @dataclass
 class ServerState:
 	minimumInteractionConfidence: float = minimumInteractionConfidence
+	picks: int = maxPicks
 	rejections: set = field(default_factory=set) # HOLD ON TO ALL REJECTIONS. NEVER ADD AGAIN
 	
 	# ————— Caches ————— #
@@ -564,7 +566,7 @@ def server_get_suggestions(model, state: ServerState):
 	state.last_suggestions = []
 	picks = 0
 	
-	while picks < 10 and allowed.any():
+	while picks < state.picks and allowed.any():
 		window = server_add_history(currMap, state.history, state.thisStartX)
 		scores = model.predict(np.array([window]), verbose=0)[0].reshape(map_length, map_height, MegaObjectConfig.NUM_ACTIONS)
 		scores[~allowed] = -np.inf # action mask

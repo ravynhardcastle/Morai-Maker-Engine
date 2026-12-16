@@ -29,8 +29,9 @@ from tile_config import allNames, actions
 class ServerConfig:
 	TCP_IP: str = '127.0.0.1' #localhost' (yeah this could stay local host, im just hard coding this for now)
 	TCP_PORT: int = 8039
-MODEL_PATH = Path(__file__).resolve().parent / "Server.weights.h5"
+MODEL_PATH = Path(__file__).resolve().parent / "Server_rl.weights.h5"
 minimumInteractionConfidence = 0.01
+maxPicks = 30
 confidenceDelta = 0.001
 only_use_seen_tiles = False
 map_length = 40  # Left to right
@@ -40,6 +41,7 @@ map_height = 15  # Top to bottom
 class ServerState:
 	# So that I don't have to send 10000 parameters between Functions
 	minimumInteractionConfidence: float = minimumInteractionConfidence
+	picks: int = maxPicks
 	confidenceDelta: float = confidenceDelta
 	prevMap: list | None = None
 	prevAction: list | None = None
@@ -719,49 +721,42 @@ def server_get_suggestions(model, state: ServerState):
 				"confidence": conf,})
 		nothingSent = False
 	# Now for normal actions
-	for x in range(0, map_length):
-		for y in range(0, map_height):
-			for z in range(0, len(actions)):
-				if predY[0][x][y][z] > state.minimumInteractionConfidence and state.currMap[x][y][z] == 0 and len(sents) < 30 and state.actionMask[x][y][z]:
-					if not (actions[z], x + state.thisStartX, y) in state.rejections:
-						# conn.send(str(x) + "," + str(y) + "," + str(z) + "," + str(predY[0][x][y][z]) + "*") # Commenting out to try a different style
+	candidates = []
+	for x in range(map_length):
+		for y in range(map_height):
+			for z in range(len(actions)):
+				if state.actionMask[x][y][z] and state.currMap[x][y][z] == 0 and (actions[z], x + state.thisStartX, y) not in state.rejections:
+					candidates.append((predY[0][x][y][z], x, y, z))
+	candidates.sort(reverse=True)
+	for q, x, y, z in candidates:
+		if len(sents) >= state.picks:
+			break
 
-						# ACTION MASKING, MAKE SURE WE NOTE THAT WE ARE CLAIMING SPACE
-						# We try to claim the space (if we can)
-						placed_grid = state.fg_grid if state.object_layers[actions[z]] == "fg" else state.bg_grid
-						fill_grid = server_check_tile_placement(actions[z],(x + state.thisStartX, (map_height - 1) - y),placed_grid,state.object_sizes)  # grids are from the top
-						# nah, cant do it
-						if fill_grid is None:
-							continue
+		# MUST SEND SOMETHING
+		if sents and q <= state.minimumInteractionConfidence:
+			break # we guarantee one is sent but after that only send if above confidence threshold
 
-						# NEW: batch-aware negative selection check
-						y_bottom = y  # this is here because we used to flip it differently but now we don't
-						layer = state.object_layers[actions[z]]
-						if state.negatives and would_complete_negative(actions[z], layer, x + state.thisStartX,y_bottom, state.world, state.negatives,state.fg_grid, state.bg_grid):
-							continue  # this would finish a negative shape, skip it
-						state.world.add((actions[z], layer.lower(), x + state.thisStartX,y_bottom))  # later suggestions in this batch see it
-						# fill our local grid so we dont try to play ontop of it later
-						server_fill_placement(fill_grid, placed_grid)
-						# END ACTION MASKING INCLUSION ————————————————————————————————
+		# ACTION MASKING, MAKE SURE WE NOTE THAT WE ARE CLAIMING SPACE
+		# We try to claim the space (if we can)
+		placed_grid = state.fg_grid if state.object_layers[actions[z]] == "fg" else state.bg_grid
+		fill_grid = server_check_tile_placement(actions[z], (x + state.thisStartX, (map_height - 1) - y), placed_grid, state.object_sizes)  # grids are from the top
+		# nah, cant do it
+		if fill_grid is None:
+			continue
 
-						sents.append([x, y, z])
-						print("SENDING: " + str([actions[z], x + state.thisStartX, y, predY[0][x][y][z]]))
-						state.rejections.add((actions[z], x + state.thisStartX, y))
-						thisAction[x][y][z] = predY[0][x][y][z]
-						nothingSent = False
-				elif nothingSent:
-					if predY[0][x][y][z] > maxVal and state.currMap[x][y][z] == 0 and not z == len(actions) - 1 and state.actionMask[x][y][z]:
-						if not (actions[z], x + state.thisStartX, y) in state.rejections:
-							maxToSend = [x, y, z, predY[0][x][y][z]]
-							maxVal = predY[0][x][y][z]
-	# MUST DO SOMETHING
-	if nothingSent and len(maxToSend) > 0:
-		thisAction[maxToSend[0]][maxToSend[1]][maxToSend[2]] = state.minimumInteractionConfidence + state.confidenceDelta
-		sents.append([maxToSend[0], maxToSend[1], maxToSend[2]])
-		state.rejections.add((actions[maxToSend[2]], maxToSend[0] + state.thisStartX, maxToSend[1]))
-		# conn.send(str(maxToSend[0]) + "," + str(maxToSend[1]) + "," + str(maxToSend[2]) + "," + str(maxToSend[3]) + "*") # since we are appending,
-		# at the above line, we dont need to send this individually
-		print("FAILURE CASE: " + str([actions[maxToSend[2]], maxToSend[0], maxToSend[1], maxToSend[3]]))
+		# NEW: batch-aware negative selection check
+		layer = state.object_layers[actions[z]]
+		if state.negatives and would_complete_negative(actions[z], layer, x + state.thisStartX, y, state.world, state.negatives, state.fg_grid, state.bg_grid):
+			continue  # this would finish a negative shape, skip it
+		state.world.add((actions[z], layer.lower(), x + state.thisStartX, y))  # later suggestions in this batch see it
+		# fill our local grid so we dont try to play ontop of it later
+		server_fill_placement(fill_grid, placed_grid)
+		# END ACTION MASKING INCLUSION ————————————————————————————————
+
+		sents.append([x, y, z])
+		print("SENDING: " + str([actions[z], x + state.thisStartX, y, predY[0][x][y][z]]))
+		state.rejections.add((actions[z], x + state.thisStartX, y))
+		thisAction[x][y][z] = predY[0][x][y][z]
 
 	# SLight change in format, all suggestions are gonna be sent at the very end!
 	# the format being chosen is:
