@@ -34,10 +34,11 @@ MODEL_PATH = Path(__file__).resolve().parent / "Server.weights.h5"
 only_use_seen_tiles = False
 map_length = 40  # Left to right
 map_height = 15  # Top to bottom
+minimumInteractionConfidence = 0.05
 
 @dataclass
 class ServerState:
-	# So that I don't have to send 10000 parameters between Functions
+	minimumInteractionConfidence: float = minimumInteractionConfidence
 	rejections: set = field(default_factory=set) # HOLD ON TO ALL REJECTIONS. NEVER ADD AGAIN
 	
 	# ————— Caches ————— #
@@ -59,6 +60,7 @@ class ServerState:
 	# Context
 	history: list = field(default_factory=list) # the users last 10 placements as a tuple of (x, y)
 	session: list = field(default_factory=list) # (window, target) tuple for every placement this session, for context
+	last_suggestions: list = field(default_factory=list) # (window, target, world key), for comparing to find user deletions
 #endregion
 # ————— END CONFIG ————— #
 
@@ -260,6 +262,14 @@ def server_add_history(window, history, start_x):
 			recent[x - start_x][y][0] = 1
 
 	return np.concatenate([window, recent], axis=2)
+def server_unlearn(model, windows, targets):
+	# Lower the odds of selections users delete, 'unlearning' them
+	with tf.GradientTape() as tape:
+		scores = model(np.array(windows), training=True)
+		p = tf.gather(tf.nn.softmax(scores), np.array(targets), batch_dims=1)
+		loss = -tf.reduce_mean(tf.math.log(1 - p + 1e-7))
+	grads = tape.gradient(loss, model.trainable_variables)
+	model.optimizer.apply_gradients(zip(grads, model.trainable_variables))
 # endregion
 
 # region Action Masking and Tile Placement
@@ -490,6 +500,11 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 				batch = state.session[session_before:] + random.sample(state.session[:session_before], min(256, session_before))
 				print("RETRAIN")
 				model.fit(np.array([b[0] for b in batch]), np.array([b[1] for b in batch]), epochs=3, batch_size=32, verbose=0)
+				# Unlearn deletions
+				deleted = [s for s in state.last_suggestions if s[2] not in state.world] # If thing in last suggestions doesn't exist anymore
+				if deleted:
+					print("UNLEARN " + str(len(deleted)))
+					server_unlearn(model, [s[0] for s in deleted], [s[1] for s in deleted])
 
 			# ————————————————————————————————————
 			# Setup Mega Objects
@@ -546,6 +561,7 @@ def server_get_suggestions(model, state: ServerState):
 	sents = []
 	# Look for mega objects first
 	MegaObjects_suggestions = []
+	state.last_suggestions = []
 	picks = 0
 	
 	while picks < 10 and allowed.any():
@@ -556,6 +572,8 @@ def server_get_suggestions(model, state: ServerState):
 		probs = np.exp(scores - scores.max()) # disallowed spots become 0
 		probs /= probs.sum()
 		confidence = float(probs[x, y, z])
+		if confidence < state.minimumInteractionConfidence and picks > 0:
+			break # nothing else it's reasonably sure about
 		allowed[x][y][z] = False # Only wanna check them once
 		abs_x = x + state.thisStartX
 		
@@ -597,6 +615,7 @@ def server_get_suggestions(model, state: ServerState):
 			server_fill_placement(fill_grid, placed_grid)
 			# END ACTION MASKING INCLUSION ————————————————————————————————
 			state.rejections.add((actions[z], abs_x, y))
+			state.last_suggestions.append((window, (x * map_height + y) * MegaObjectConfig.NUM_ACTIONS + z, (actions[z], layer.lower(), abs_x, y)))
 			sents.append([x, y, z, confidence])
 			print("SENDING: " + str([actions[z], abs_x, y, confidence]))
 			currMap[x][y][z] = 1
