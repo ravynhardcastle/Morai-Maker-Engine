@@ -56,8 +56,8 @@ def pre_training(force_train: bool = False):
 	model = server_build_model()
 	model.fit(x=inputs,
 			  y=targets,
-			  epochs=2,
-			  batch_size=32,
+			  epochs=3,
+			  batch_size=64,
 			  shuffle=True,
 			  verbose=0,
 			  callbacks=[TqdmCallback(verbose=1)])

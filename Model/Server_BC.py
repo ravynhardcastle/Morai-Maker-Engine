@@ -358,7 +358,7 @@ def server_check_megaobject_placement(sel, root, fg_grid, bg_grid, object_sizes,
 
 
 # region Model Creation & Server Setup
-def server_build_model(learning_rate=0.001, conv_filters=(64, 64, 64, 64, 64), kernel_sizes=(3, 3, 3, 3, 3), dilations=(1, 2, 4, 8, 16), n_actions=MegaObjectConfig.NUM_ACTIONS):
+def server_build_model(learning_rate=0.001, conv_filters=(96,) * 8, kernel_sizes=(3,) * 8, dilations=(1, 1, 2, 2, 4, 4, 8, 8), n_actions=MegaObjectConfig.NUM_ACTIONS):
 	network_inputs = layers.Input(shape=(map_length, map_height, len(allNames) + 1))
 	conv = network_inputs
 	for filters, kernel, dilation in zip(conv_filters, kernel_sizes, dilations):

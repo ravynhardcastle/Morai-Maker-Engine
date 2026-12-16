@@ -742,7 +742,7 @@ func save_log(directory: String) -> bool: # true if succeeds, false if fails
 		var event_string = study_events[i].keys()[0]
 		var event_time = study_events[i].values()[0]
 		log_string += "%s:  time = %f\n" % [event_string, event_time]
-	var file: FileAccess = FileAccess.open(directory, FileAccess.WRITE)
+	var file: FileAccess = FileAccess.open(unused_path(directory), FileAccess.WRITE)
 	file.store_string(log_string)
 	return true
 
@@ -756,9 +756,18 @@ func save_level(directory: String) -> bool: # true if succeeds, false if fails
 		var obj_size: Vector2i = Game.object_sizes[object.name]
 		obj_string = "\n%s,%d,%d,%d,%d" % [object.name, object.coords.x, grid_size.y - 1 - object.coords.y, obj_size.x, obj_size.y]
 		objects_csv_string += obj_string
-	var file: FileAccess = FileAccess.open(directory, FileAccess.WRITE)
+	var file: FileAccess = FileAccess.open(unused_path(directory), FileAccess.WRITE)
 	file.store_string(objects_csv_string)
 	return true
+
+func unused_path(path: String) -> String: # Append a number if the file already exists to prevent overwrites
+	var base: String = path.get_basename() 
+	var extension: String = path.get_extension()
+	var number: int = 1
+	while FileAccess.file_exists(path):
+		path = "%s_%d.%s" % [base, number, extension]
+		number += 1
+	return path
 
 func level_resize(width: int, _height: int):
 	# Currently this only actually supports width changes, mostly because height changes would require changing the interface

@@ -408,7 +408,7 @@ def server_pick_megaobject(state, predY):
 
 
 # region Model Creation & Server Setup
-def server_build_model(learning_rate=0.004, conv_filters=(8, 16, 32), kernel_sizes=(4, 3, 3), activation=lambda x: tf.keras.activations.leaky_relu(x, negative_slope=0.1),n_actions=None):
+def server_build_model(learning_rate=0.005, conv_filters=(8, 16, 32), kernel_sizes=(5, 3, 3), activation=lambda x: tf.keras.activations.leaky_relu(x, negative_slope=0.1),n_actions=None):
 	if n_actions is None:
 		n_actions = len(actions)
 	network_inputs = layers.Input(shape=(40, 15, len(allNames)))
