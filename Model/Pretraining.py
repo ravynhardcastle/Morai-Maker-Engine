@@ -266,7 +266,7 @@ def load_training_examples_by_player(finalScores):
 							value = reward
 							if not j == 0:
 								value += (gamma ** j) * max(trainingSequence[-1][1][x][y])
-							Y[x][y][z] = value
+							Y[x][y][actions.index("Nothing")] = value
 				trainingSequence.append([X, Y])
 			SARSAS.append(thisSequence)
 			splits = playerID.split("-")
@@ -334,7 +334,7 @@ def construct_training_windows(finalTrainingSet):
 			trainY.append(finaly)
 		else:
 			if (maxPointX - minPointX) > window_width:
-				for i in range(0, (maxPointX - minPointX) - window_width):
+				for i in range(minPointX, maxPointX - window_width + 1):
 					finalx = []
 					finaly = []
 					for x in range(i, i + window_width):

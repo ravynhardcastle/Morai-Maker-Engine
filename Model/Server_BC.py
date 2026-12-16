@@ -386,7 +386,7 @@ def server_create_model(force_retrain: bool = False):
 			model.load_weights(str(MODEL_PATH))
 		else:
 			print("[Server] No pretrained model found, training a new one.")
-			from Pretraining import pre_training
+			from Pretraining_BC import pre_training
 			pre_training(True) # bool for if we want to force a retrain
 			model.load_weights(str(MODEL_PATH))
 
@@ -498,15 +498,15 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 				state.session.append((window, ((x - start) * map_height + y) * MegaObjectConfig.NUM_ACTIONS + z))
 				state.history = (state.history + [(x, y)])[-10:]
 			if data["actions"]:
-				# Guarantee the most recent turn is in there to followup then grab 256 random previous ones
+				# Guarantee the most recent turn is in there to followup then grab 256 random previous placements
 				batch = state.session[session_before:] + random.sample(state.session[:session_before], min(256, session_before))
 				print("RETRAIN")
 				model.fit(np.array([b[0] for b in batch]), np.array([b[1] for b in batch]), epochs=3, batch_size=32, verbose=0)
-				# Unlearn deletions
-				deleted = [s for s in state.last_suggestions if s[2] not in state.world] # If thing in last suggestions doesn't exist anymore
-				if deleted:
-					print("UNLEARN " + str(len(deleted)))
-					server_unlearn(model, [s[0] for s in deleted], [s[1] for s in deleted])
+			# Unlearn deletions
+			deleted = [s for s in state.last_suggestions if s[2] not in state.world] # If thing in last suggestions doesn't exist anymore
+			if deleted:
+				print("UNLEARN " + str(len(deleted)))
+				server_unlearn(model, [s[0] for s in deleted], [s[1] for s in deleted])
 
 			# ————————————————————————————————————
 			# Setup Mega Objects

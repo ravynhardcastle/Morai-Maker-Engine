@@ -1,3 +1,6 @@
+# TODO: Make changing tabs have an animation
+# TODO: Make AI turns place incrementally and have the camera follow them
+
 extends Node2D
 
 signal level_resized(size: Vector2i)
@@ -21,6 +24,9 @@ const MIN_WIDTH: int = 40
 @export var file_name: LineEdit
 @export var save_file: FileDialog
 @export var load_file: FileDialog
+@export var start_popup: PopupPanel
+@export var timer: Timer
+@export var thinking_panel: Panel
 @onready var fg_layer:TileMapLayer = layers[layers.find_custom(func(layer): return layer.name == "ForegroundLayer")]
 @onready var bg_layer:TileMapLayer = layers[layers.find_custom(func(layer): return layer.name == "BackgroundLayer")]
 @onready var grid_size: Vector2i = fg_layer.get_used_rect().size - Vector2i(2, 19) # Remove padding, there's some top padding
@@ -36,6 +42,19 @@ var selection_positive: bool
 var selection_start: Vector2i
 var selection_end: Vector2i
 var selections: Array[Dictionary] # Dictionary is like "selection": Rect2i "positive": bool
+var timer_seconds: int
+var time: float: # Readonly
+	get:
+		return (timer.wait_time - timer.time_left) + timer_seconds
+	set(value):
+		pass # Readonly
+	
+var thinking: bool:
+	get:
+		return thinking_panel.visible
+
+# Study details
+var study_events: Array[Dictionary] # Array[Dictionary[String, float]], where its like {"Event_String": time_float}
 
 const VGLC_MAPPINGS: Dictionary[String, String] = {
 	"X" : "Ground",
@@ -176,6 +195,10 @@ func _ready() -> void:
 	Game.receive_selection.connect(finish_selection)
 	Game.receive_clear_selections.connect(clear_selections)
 	Game.receive_resize.connect(_on_receive_resize)
+	Game.player_turn.connect(_on_player_turn)
+	start_popup.popup_window = false
+	start_popup.exclusive = true
+	start_popup.popup_centered.call_deferred()
 
 func _physics_process(_delta: float) -> void:
 	# Highlight the tile / semantic object you're selecting
@@ -333,6 +356,8 @@ func _on_end_button_pressed() -> void:
 
 func _on_file_save_button_pressed() -> void:
 	if save_level("res://Levels/%s.csv" % file_name.text):
+		study_add("Study End")
+		save_log("res://Logs/%s.txt" % file_name.text)
 		name_popup.hide()
 		get_tree().quit()
 
@@ -340,6 +365,7 @@ func _on_selection_toggled(toggled_on: bool) -> void:
 	preference_selecting = toggled_on
 	
 func _input(event: InputEvent) -> void:
+	if thinking: return
 	if event is InputEventMouseButton or event is InputEventMouseMotion:
 		if not preference_selecting:
 			if event.button_mask == MOUSE_BUTTON_LEFT:
@@ -393,7 +419,9 @@ func _on_camera_selection_sprite_draw() -> void:
 func _on_end_turn_button_pressed() -> void:
 	Game.send_state(objects_list, occupied_fg_grid, occupied_bg_grid, selections, round(camera.position.x / tile_size))
 	# Reset selection every turn, it gets saved into python regardless
+	study_add("Ended Turn")
 	clear_selections()
+	thinking_panel.show()
 
 func _on_selection_highlight_draw() -> void:
 	selection_highlight.draw_rect(select_rect, Color.WHITE, true)
@@ -404,7 +432,16 @@ func _on_selecting_box_draw() -> void:
 	for current_selection in selections:
 		selecting_box.draw_rect(current_selection.selection, Color.GREEN if current_selection.positive else Color.RED, false, 3)
 		selecting_box.draw_rect(current_selection.selection, Color(Color.GREEN if current_selection.positive else Color.RED, 0.5), true)
-		
+
+func _on_start_button_pressed() -> void:
+	start_popup.hide()
+	study_events = []
+	study_add("Study Start")
+	clear()
+
+func _on_study_timer_timeout() -> void:
+	timer_seconds += 1
+
 func _on_receive_suggestion(tile: StringName, coords: Vector2i):
 	if place_object(tile, coords):
 		Game.last_suggestion.append({"name": tile, "coords": coords, "object_index": last_object_index})
@@ -414,6 +451,10 @@ func _on_receive_removal(tile: StringName, coords: Vector2i):
 
 func _on_receive_camera(x: int):
 	camera.position.x = x * tile_size
+
+func _on_player_turn():
+	study_add("Player Turn")
+	thinking_panel.hide()
 
 func clear_selections() -> void:
 	selections = []
@@ -452,6 +493,7 @@ func finish_selection(rect: Rect2i, positive: bool, guess: bool = false) -> void
 				empty.append(Vector2i(x, y))
 
 	selections.append({&"selection": Rect2i(rect.position * tile_size, rect.size * tile_size), &"positive": positive, &"guess": guess, &"objects": objects, &"empty": empty})
+	study_add("%s Selection at %d, %d with size %d, %d" % ["Positive" if positive else "Negative", rect.position.x, grid_size.y - 1 - rect.position.y, rect.size.x, rect.size.y])
 	selecting_box.queue_redraw()
 
 func make_selection_rect(_selection_start: Vector2i, _selection_end: Vector2i) -> Rect2i:
@@ -511,7 +553,51 @@ func place_object(tile: StringName, pos: Vector2i, fg = null, user: bool = false
 		error_cooldown.start() # To make dragging tiles not error
 		error_highlight.play("RESET")
 	print("Placed %s at %d,%d" % [tile, pos.x, pos.y])
+	study_add("Added %s at %d, %d" % [tile, pos.x, grid_size.y - 1 - pos.y])
 	return true
+
+# We don't need to -1 to our coords because the boundaries technically start at -1!
+func new_object(_name: StringName, coords: Vector2i, layer: StringName) -> Dictionary:
+	return {&"name": _name, &"coords": coords, &"layer": layer}
+
+func delete_object(object_index: int) -> void:
+	if object_index == -1: return # trying to delete an empty tile!
+	if objects_list[object_index].is_empty(): return # already deleted!
+	var layer_name: StringName = objects_list[object_index].layer
+	var deleted_object = objects_list[object_index].duplicate()
+	objects_list[object_index] = {}
+	var occupied_grid: Array[Array]
+	var layer: TileMapLayer
+	if layer_name == &"FG":
+		occupied_grid = occupied_fg_grid
+		layer = fg_layer
+	else:
+		occupied_grid = occupied_bg_grid
+		layer = bg_layer
+	
+	var delete_coords: Array[Vector2i]
+	
+	for x: int in occupied_grid.size():
+		for y: int in occupied_grid[x].size():
+			if occupied_grid[x][y] == object_index:
+				occupied_grid[x][y] = -1
+				delete_coords.append(Vector2i(x, y))
+				
+	for coords: Vector2i in delete_coords:
+		layer.set_cell(coords) # delete the tile at this cell
+
+	print("Deleted %s at %d,%d" % [deleted_object.name, deleted_object.coords.x, deleted_object.coords.y])
+	study_add("Remove %s at %d, %d" % [deleted_object.name, deleted_object.coords.x, grid_size.y - 1 - deleted_object.coords.y])
+	deleted_objects.append(object_index)
+	
+func clear() -> void:
+	for object: int in objects_list.size():
+		delete_object(object)
+	
+	objects_list = []
+	deleted_objects = []
+	Game.last_suggestion = []
+	study_add("Grid Cleared")
 
 func generate_map() -> void:
 	# This would be better as a Resource, of course, but I'm doing it as a Dictionary for easier JSONifying to send to python
@@ -582,7 +668,7 @@ func generate_map() -> void:
 								# in the case where there are two possible objects, figure out which one is appropriate by looking up
 								# this works because all duplicate objects share a 0,0
 								var above_tile: TileData = layer.get_cell_tile_data(coords - Vector2i(0, 1))
-								if !above_tile: 
+								if !above_tile:
 									print("ERROR: " + object_name + " was somehow cut off at the top at coords %s!" % coords)
 									return
 								for check_name: StringName in objects.keys():
@@ -649,47 +735,16 @@ func get_scene_info(source: TileSetScenesCollectionSource, scene_id: int) -> Dic
 	scene_info_cache[tile_scene] = {"name": rl_name, "size": size}
 	return scene_info_cache[tile_scene]
 
-# We don't need to -1 to our coords because the boundaries technically start at -1!
-func new_object(_name: StringName, coords: Vector2i, layer: StringName) -> Dictionary:
-	return {&"name": _name, &"coords": coords, &"layer": layer}
-
-func delete_object(object_index: int) -> void:
-	if object_index == -1: return # trying to delete an empty tile!
-	if objects_list[object_index].is_empty(): return # already deleted!
-	var layer_name: StringName = objects_list[object_index].layer
-	var deleted_object = objects_list[object_index].duplicate()
-	objects_list[object_index] = {}
-	var occupied_grid: Array[Array]
-	var layer: TileMapLayer
-	if layer_name == &"FG":
-		occupied_grid = occupied_fg_grid
-		layer = fg_layer
-	else:
-		occupied_grid = occupied_bg_grid
-		layer = bg_layer
-	
-	var delete_coords: Array[Vector2i]
-	
-	for x: int in occupied_grid.size():
-		for y: int in occupied_grid[x].size():
-			if occupied_grid[x][y] == object_index:
-				occupied_grid[x][y] = -1
-				delete_coords.append(Vector2i(x, y))
-				
-	for coords: Vector2i in delete_coords:
-		layer.set_cell(coords) # delete the tile at this cell
-
-	print("Deleted %s at %d,%d" % [deleted_object.name, deleted_object.coords.x, deleted_object.coords.y])
-		
-	deleted_objects.append(object_index)
-	
-func clear() -> void:
-	for object: int in objects_list.size():
-		delete_object(object)
-	
-	objects_list = []
-	deleted_objects = []
-	Game.last_suggestion = []
+func save_log(directory: String) -> bool: # true if succeeds, false if fails
+	if directory.is_empty() or directory == "res://Logs/.txt": return false
+	var log_string: String = ""
+	for i in len(study_events):
+		var event_string = study_events[i].keys()[0]
+		var event_time = study_events[i].values()[0]
+		log_string += "%s:  time = %f\n" % [event_string, event_time]
+	var file: FileAccess = FileAccess.open(directory, FileAccess.WRITE)
+	file.store_string(log_string)
+	return true
 
 func save_level(directory: String) -> bool: # true if succeeds, false if fails
 	if directory.is_empty() or directory == "res://Levels/.csv": return false
@@ -762,3 +817,8 @@ func level_resize(width: int, _height: int):
 func _on_receive_resize(size: Vector2i) -> void:
 	clear()
 	level_resize(size.x, size.y)
+	
+func study_add(event: String) -> void:
+	var study_event: Dictionary
+	study_event[event] = time
+	study_events.append(study_event)

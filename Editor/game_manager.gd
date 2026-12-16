@@ -21,6 +21,7 @@ signal receive_camera(x: int)
 signal receive_selection(rect: Rect2i, positive: bool, guess: bool) # Guess is whether or not it's sent from eval
 signal receive_clear_selections
 signal receive_resize(size: Vector2i)
+signal player_turn
 var last_suggestion: Array[Dictionary] # Most recent suggestion given
 var turn_actions: Array # the user's placements this turn
 
@@ -124,6 +125,7 @@ func _on_receive_suggestion(suggestion: Array) -> void:
 		var tile: StringName = suggest.name
 		var coords: Vector2i = Vector2i(suggest.coords[0], grid_size.y - 1 - suggest.coords[1]) # Flip y-axis since python operates 0, 0 on bottom left
 		receive_suggestion.emit(tile, coords)
+	player_turn.emit()
 	
 func _on_receive_removal(removal: Array) -> void:
 	for remove: Dictionary in removal:
