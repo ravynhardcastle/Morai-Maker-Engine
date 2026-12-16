@@ -120,11 +120,12 @@ var select_pos: Vector2i: # the grid position you have selected
 		else:
 			# We're selecting something on the map, but it's always 1x1 since it's a tile, so get the tile at that pos
 			if not cursor_collider.get_overlapping_bodies().is_empty():
-				var tile: TileData = fg_layer.get_cell_tile_data(select_pos)
-				var layer: StringName = &"FG"
+				var holding_bg: bool = is_selecting and not selecting_fg
+				var layer: StringName = &"BG" if holding_bg else &"FG"
+				var tile: TileData = (bg_layer if holding_bg else fg_layer).get_cell_tile_data(select_pos)
 				if not tile:
-					tile = bg_layer.get_cell_tile_data(select_pos)
-					layer = &"BG"
+					layer = &"FG" if holding_bg else &"BG"
+					tile = (fg_layer if holding_bg else bg_layer).get_cell_tile_data(select_pos)
 				if tile:
 					if layer == &"FG":
 						if is_selecting and !selecting_fg: selected_object = -1
@@ -349,7 +350,12 @@ func _input(event: InputEvent) -> void:
 				place_object(Game.selected_tile.tile, select_pos, Game.selected_tile.fg, true)
 				
 			elif event.button_mask == MOUSE_BUTTON_RIGHT:
-				delete_object(selected_object)
+				# Try to delete from either layer, but if theres an overlap prioritize the layer youre holding
+				var target: int = selected_object
+				# Clicks will delete both but dragging only deletes yours to prevent accidental double deletions
+				if target == -1 and event is InputEventMouseButton:
+					target = maxi(occupied_fg_grid[select_pos.x][select_pos.y], occupied_bg_grid[select_pos.x][select_pos.y])
+				delete_object(target)
 		else:
 			if event is InputEventMouseButton:
 				if event.button_index != MOUSE_BUTTON_LEFT and event.button_index != MOUSE_BUTTON_RIGHT: return
