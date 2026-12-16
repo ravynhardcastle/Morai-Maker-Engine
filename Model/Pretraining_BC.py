@@ -13,9 +13,9 @@ import numpy as np
 from tqdm.keras import TqdmCallback
 # Personal File Imports
 from tile_config import allNames, actions
-from Server import server_build_model, MODEL_PATH, server_process_godot_data, server_add_history, map_length, map_height
+from Server_BC import server_build_model, MODEL_PATH, server_process_godot_data, server_add_history, map_length, map_height
 from Extraction import extract_levels, testNames
-from MegaObjects import MegaObjectConfig
+from MegaObjects_BC import MegaObjectConfig
 #endregion
 # ————— END IMPORTS ————— #
 

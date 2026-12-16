@@ -18,7 +18,7 @@ for gpu in tf.config.list_physical_devices('GPU'):
 	tf.config.set_logical_device_configuration(gpu, [tf.config.LogicalDeviceConfiguration(memory_limit=16000)])  # Leave some memory for Godot
 
 # Personal File Imports
-from MegaObjects import MegaObjectConfig, MegaObject_sync_slots, MegaObject_seed
+from MegaObjects_BC import MegaObjectConfig, MegaObject_sync_slots, MegaObject_seed
 from tile_config import allNames, actions
 #endregion
 # ————— END IMPORTS ————— #
