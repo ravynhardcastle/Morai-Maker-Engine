@@ -22,6 +22,7 @@ signal receive_selection(rect: Rect2i, positive: bool, guess: bool) # Guess is w
 signal receive_clear_selections
 signal receive_resize(size: Vector2i)
 var last_suggestion: Array[Dictionary] # Most recent suggestion given
+var turn_actions: Array # the user's placements this turn
 
 signal end_turn
 signal clear
@@ -95,7 +96,7 @@ func _process(_delta: float) -> void:
 		var clear_selections = data.get("clear_selections")
 		if clear_selections: receive_clear_selections.emit()
 		
-		var resize_python: Array = data.get("resize")
+		var resize_python = data.get("resize")
 		if resize_python: receive_resize.emit(Vector2i(resize_python[0], resize_python[1]))
 	else:
 		print("[Client] Failed to read server sent data")
@@ -180,6 +181,8 @@ func send_state(objects_list: Array[Dictionary], occupied_fg_grid: Array[Array],
 	else:
 		data = {"objects": objects, "fg": occupied_fg_grid, "bg": occupied_bg_grid, "selections": selections, "camera": camera_position}
 	# —————————————————————————————————————————————————————————————————————
+	data["actions"] = turn_actions
+	turn_actions = []
 	var json: String = JSON.stringify(data)
 	var bytes: PackedByteArray = json.to_utf8_buffer()
 	

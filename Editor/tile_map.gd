@@ -501,6 +501,7 @@ func place_object(tile: StringName, pos: Vector2i, fg = null, user: bool = false
 			Game.rl_name_to_placeable[tile])
 	
 	if user:
+		Game.turn_actions.append({"name": tile, "coords": [pos.x, grid_size.y - 1 - pos.y]})
 		error_cooldown.start() # To make dragging tiles not error
 		error_highlight.play("RESET")
 	print("Placed %s at %d,%d" % [tile, pos.x, pos.y])

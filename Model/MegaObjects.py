@@ -14,8 +14,7 @@ one is added. (and thus, also reset it if we ever need to)
 We need to make sure we are correctly updating and adding to our list whenever we get a new selection
 
 We also need to train the model, so to do that we are gonna "remove" the mega option from the world, and then from that state,
- run a few epochs with that action, and pass in a fake hard coded score for it to look desierable to the model.
- that way the model has the ability to learn off some of it.
+ we train it as if the user's next action was placing the entire mega object from its root
 """
 # ————— IMPORTS ————— #
 # General Imports
@@ -32,11 +31,8 @@ from tile_config import allNames, actions
 class MegaObjectConfig:
 	NUM_SLOTS = 16  # How many "mega tiles" can this model learn
 	PLACEHOLDER_INDEX = actions.index("PLACEHOLDER")  # the action that will act as the start of our placeholders
-	NOTHING_INDEX = actions.index("Nothing")  # the "do nothing / empty air" action.
 	SLOT_START = len(actions)  # how many actions is there
-	MAX_SELECTIONS = 3  # in case we want to limit how many options our agent is allowed to pick per turn
 	NUM_ACTIONS = SLOT_START + NUM_SLOTS  # the number of outputs in the model
-	SEED_TARGET = 0.50  # what base value this is given when it is added, otherwise its confidence will always be WAY to low
 	# Gets the name of this selected_slot in the actions
 	@staticmethod
 	def slot_name(s):
@@ -46,29 +42,24 @@ class MegaObjectConfig:
 
 # ————— MEGA OBJECT FUNCTIONS ————— #
 #region Mega Objects
-def MegaObject_reset_slot_weights(model, slot, map_length=40, map_height=15):
+def MegaObject_reset_slot_weights(model, slot):
 	"""
 	Re-initializes the weights for a specific action slot
 	"""
-	#Grab the final Dense layer
-	dense = [l for l in model.layers if isinstance(l, layers.Dense)][-1]
-	k, b = dense.get_weights()
+	# The last convolution has the scores of all the actions, so one slot is one column
+	conv = [l for l in model.layers if isinstance(l, layers.Conv2D)][-1]
+	k, b = conv.get_weights() # k is (1, 1, filters, NUM_ACTIONS)
 
-	# Reshape to isolate the spatial dimensions and actions
-	in_features = k.shape[0]
-	k = k.reshape(in_features, map_length, map_height, MegaObjectConfig.NUM_ACTIONS)
-	b = b.reshape(map_length, map_height, MegaObjectConfig.NUM_ACTIONS)
 	target_idx = MegaObjectConfig.SLOT_START + slot
 
 	# Re-initialize kernel weights
-	limit = np.sqrt(6.0 / (in_features + k.shape[-1]))
-	k[..., target_idx] = np.random.uniform(-limit, limit, size=(in_features, map_length, map_height))
+	limit = np.sqrt(6.0 / (k.shape[2] + k.shape[3]))
+	k[..., target_idx] = np.random.uniform(-limit, limit, size=k.shape[:3])
 
 	# Reset biases to zero
-	b[..., target_idx] = 0.0
+	b[target_idx] = 0.0
 
-	# Reshape back and apply to the layer
-	dense.set_weights([k.reshape(in_features, -1), b.reshape(-1)])
+	conv.set_weights([k, b])
 def MegaObject_sync_slots(state, model):
 	"""
 	Updates the available slots
@@ -90,31 +81,6 @@ def MegaObject_sync_slots(state, model):
 		state.MegaObjects_slots[free] = sel
 		MegaObject_reset_slot_weights(model, free)
 		assigned.add(id(sel))
-def MegaObject_get_presence(MegaObjects_slots, world, start_x, map_length=40, map_height=15):
-
-	# Output grid: 1.0 where slot s's mega tile is completely built on the map, 0.0 otherwise
-	pres = np.zeros((map_length, map_height, MegaObjectConfig.NUM_SLOTS), dtype=np.float32)
-
-	for s, sel in enumerate(MegaObjects_slots):
-		# old check where actually have selections to look through
-		if sel is None:
-			continue
-
-		# Collect all the peices of the MegaOIbject, not including the EMPTY locations
-		pieces = [(o["name"], o["layer"].lower(), o["coords"][0], o["coords"][1]) for o in sel.objects if o["name"] != "EMPTY"]
-		# there is no places within the map
-		if not pieces:
-			continue
-
-		# Search through the camera window, and collect all of the locations where we could potentially place a root
-		for cx in range(map_length):
-			for cy in range(map_height):
-				# Convert window coords to world coords
-				rx, ry = cx + start_x, cy
-				if all((n, l, rx + dx, ry + dy) in world for n, l, dx, dy in pieces):
-					pres[cx][cy][s] = 1.0
-
-	return pres
 def MegaObject_seed(model, state, sel, map_length=40, map_height=15):
 
 	# Sanity check our root is set
@@ -148,7 +114,8 @@ def MegaObject_seed(model, state, sel, map_length=40, map_height=15):
 	# now we have a view of the map without our Megatile in it
 
 	# Update the model, and set a default starting value as our seed
-	target = model.predict(np.array([ctx]), verbose=0)
-	target[0][rx][ry][MegaObjectConfig.SLOT_START + slot] = MegaObjectConfig.SEED_TARGET
-	model.fit(np.array([ctx]), target, epochs=3, batch_size=1, verbose=0)
+	window = np.concatenate([ctx, np.zeros((map_length, map_height, 1), np.float32)], axis=2) # no recent placements
+	target = (rx * map_height + ry) * MegaObjectConfig.NUM_ACTIONS + MegaObjectConfig.SLOT_START + slot
+	state.session.append((window, target))
+	model.fit(np.array([window]), np.array([target]), epochs=3, batch_size=1, verbose=0)
 #endregion

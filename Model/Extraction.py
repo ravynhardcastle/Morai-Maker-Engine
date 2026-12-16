@@ -9,7 +9,6 @@ import copy
 data_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "Log Data"
 testNames = ['0215', '1206', '2114', '2005', '1204', '2101', '2001', '1200', '1002', '1203', '0103', '3310', '0114',  '0200', '3312', '2112', '2111', '1111', '0213', '0110']
 
-scores_path = Path(__file__).resolve().parent.parent / "Pretraining" / "AgentTraining" / "totalResults.csv"
 # ————— END CONSTANTS ————— #
 
 '''
@@ -65,6 +64,8 @@ def extract_levels(path = data_path, split: list[str] | None = None):
 		prev_line = None
 		design_mode = True
 		last_hit = 0
+		placements = [] # every player placement as a bunch of tuples like (last level, last 10, (x, y, tile)), for context
+		recent = []
 
 		def finalize_turn():
 			ai_accepteds[turn] = copy.deepcopy(ai_actions[turn])
@@ -135,6 +136,8 @@ def extract_levels(path = data_path, split: list[str] | None = None):
 						# If the object already exists, trying to add it again is actually removing it
 						remove_tile(x, y, addition_index)
 					elif "Added" in line:
+						placements.append((copy.deepcopy(objects), recent[-10:], (x, y, addition_index)))
+						recent.append((x, y))
 						if not x in objects.keys():
 							objects[x] = {}
 						if not y in objects[x].keys():
@@ -205,7 +208,8 @@ def extract_levels(path = data_path, split: list[str] | None = None):
 			"ai_actions": ai_actions,
 			"ai_accepteds": ai_accepteds,
 			"ai_removals": ai_removals,
-			"player_removals": player_removals
+			"player_removals": player_removals,
+			"placements": placements
 		}
 
 	return levels
