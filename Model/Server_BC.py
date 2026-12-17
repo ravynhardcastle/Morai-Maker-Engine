@@ -485,9 +485,13 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 			state.world = {(o["name"], o["layer"].lower(), o["coords"][0], o["coords"][1])for o in objects_data if o.get("name") and "layer" in o and "coords" in o}
 			# ————— Retrain ————— #
 			session_before = len(state.session)
+			# learn only from placements that are actually present
+			present = {(o["name"], o["coords"][0], o["coords"][1]) for o in objects_data if o.get("name") and "coords" in o}
 			for k, action in enumerate(data["actions"]):
 				if action["name"] not in actions:
 					continue # never place mario or flag
+				if (action["name"], action["coords"][0], action["coords"][1]) not in present:
+					continue # placed but user didnt keep it
 				x, y = action["coords"]
 				z = actions.index(action["name"])
 				# context before this placement
@@ -498,7 +502,10 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 				window = server_add_history(server_process_godot_data(before, start, allNames), state.history, start)
 				state.session.append((window, ((x - start) * map_height + y) * MegaObjectConfig.NUM_ACTIONS + z))
 				state.history = (state.history + [(x, y)])[-10:]
-			if data["actions"]:
+			# also ai suggestions the user liked are good too
+			accepted = [s for s in state.last_suggestions if s[2] in state.world]
+			state.session.extend((s[0], s[1]) for s in accepted)
+			if len(state.session) > session_before:
 				# Guarantee the most recent turn is in there to followup then grab 256 random previous placements
 				batch = state.session[session_before:] + random.sample(state.session[:session_before], min(256, session_before))
 				print("RETRAIN")
