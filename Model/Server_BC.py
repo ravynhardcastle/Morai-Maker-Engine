@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # scp ./testserver.py eilab@morrible.cc.gt.atl.ga.us:./Desktop/UserStudyResults/testserver.py
 
+#TODO: GPU errors for some reason, not on RL
 
 # ————— IMPORTS ————— #
 #region Imports
@@ -13,9 +14,9 @@ import tensorflow as tf
 import random
 from tensorflow.keras import layers, models, optimizers
 
-#tf.config.set_visible_devices([], 'GPU')
-for gpu in tf.config.list_physical_devices('GPU'):
-	tf.config.set_logical_device_configuration(gpu, [tf.config.LogicalDeviceConfiguration(memory_limit=16000)])  # Leave some memory for Godot
+tf.config.set_visible_devices([], 'GPU')
+#for gpu in tf.config.list_physical_devices('GPU'):
+#	tf.config.set_logical_device_configuration(gpu, [tf.config.LogicalDeviceConfiguration(memory_limit=16000)])  # Leave some memory for Godot
 
 # Personal File Imports
 from MegaObjects_BC import MegaObjectConfig, MegaObject_sync_slots, MegaObject_seed

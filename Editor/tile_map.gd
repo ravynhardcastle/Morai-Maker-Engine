@@ -1,5 +1,4 @@
 # TODO: Make changing tabs have an animation
-# TODO: Make AI turns place incrementally and have the camera follow them
 
 extends Node2D
 
@@ -7,10 +6,15 @@ signal level_resized(size: Vector2i)
 
 const MIN_WIDTH: int = 40
 
+@export_category("Editable Values")
+@export var camera_move_speed: float
+@export var ai_suggestion_colour: Color
+@export var ai_delay: float
+
+@export_category("Nodes")
 @export var layers: Array[TileMapLayer]
 @export var camera: Camera2D
 @export var grid: Node2D
-@export var camera_move_speed: float
 @export var camera_selection_sprite: Sprite2D
 @export var shadow_viewport: SubViewport
 @export var shadow_rect: ColorRect
@@ -49,9 +53,9 @@ var time: float: # Readonly
 	set(value):
 		pass # Readonly
 	
-var thinking: bool:
-	get:
-		return thinking_panel.visible
+var thinking: bool
+	
+var pending_suggestions: Array[Dictionary] = []
 
 # Study details
 var study_events: Array[Dictionary] # Array[Dictionary[String, float]], where its like {"Event_String": time_float}
@@ -208,7 +212,7 @@ func _physics_process(_delta: float) -> void:
 func _process(delta: float) -> void:
 	var max_x: float = get_viewport().get_visible_rect().size.x
 	var ratio: float = get_viewport().get_mouse_position().x / max_x
-	if get_viewport().get_mouse_position().y == clamp(get_viewport().get_mouse_position().y, 0, get_viewport().get_visible_rect().size.y):
+	if not thinking and (get_viewport().get_mouse_position().y == clamp(get_viewport().get_mouse_position().y, 0, get_viewport().get_visible_rect().size.y)):
 		if ratio > camera.drag_right_margin:
 			var ratio_above: float = clamp(1 - (1.0 - ratio) * (1 / (1 - camera.drag_right_margin)), 0, 1)
 			if ratio_above >= 1: ratio_above = 2 # double move speed at max
@@ -400,7 +404,11 @@ func _sync_cursor() -> void:
 	cursor_collider.position = get_global_mouse_position() / scale
 			
 func _sync_shadow_transform() -> void:
-	shadow_viewport.canvas_transform = get_viewport().canvas_transform
+	var vp: Viewport = get_viewport()
+	var target_size: Vector2i = Vector2i(vp.get_visible_rect().size)
+	if shadow_viewport.size != target_size:
+		shadow_viewport.size = target_size
+	shadow_viewport.canvas_transform = vp.canvas_transform
 
 func _on_grid_draw() -> void:
 	var lines := PackedVector2Array()
@@ -422,6 +430,7 @@ func _on_end_turn_button_pressed() -> void:
 	study_add("Ended Turn")
 	clear_selections()
 	thinking_panel.show()
+	thinking = true
 
 func _on_selection_highlight_draw() -> void:
 	selection_highlight.draw_rect(select_rect, Color.WHITE, true)
@@ -432,6 +441,42 @@ func _on_selecting_box_draw() -> void:
 	for current_selection in selections:
 		selecting_box.draw_rect(current_selection.selection, Color.GREEN if current_selection.positive else Color.RED, false, 3)
 		selecting_box.draw_rect(current_selection.selection, Color(Color.GREEN if current_selection.positive else Color.RED, 0.5), true)
+		
+	# Highlight most recent AI suggestions
+	var cells: Dictionary[Vector2i, bool] = {}
+	for suggest: Dictionary in Game.last_suggestion:
+		var _grid: Array[Array] = occupied_fg_grid if Game.fg_objects.has(suggest.name) else occupied_bg_grid
+		var index = _grid[suggest.coords.x][suggest.coords.y]
+		if index == -1:
+			continue
+		var object: Dictionary = objects_list[index]
+		if object.is_empty() or object.name != suggest.name or object.coords != suggest.coords:
+			# The AI suggestion isn't valid anymore
+			continue
+		var size: Vector2i = Game.object_sizes[object.name]
+		for x in size.x:
+			for y in size.y:
+				cells[Vector2i(object.coords.x + x, object.coords.y - y)] = true
+				
+	var width: float = 2.0
+	var half_width: float = width / 2.0
+	var lines: PackedVector2Array = PackedVector2Array()
+	for cell: Vector2i in cells:
+		var top_left: Vector2 = Vector2(cell * tile_size)
+		var top_right: Vector2 = top_left + Vector2(tile_size, 0)
+		var bottom_left: Vector2 = top_left + Vector2(0, tile_size)
+		var bottom_right: Vector2 = top_left + Vector2(tile_size, tile_size)
+		selecting_box.draw_rect(Rect2(top_left, Vector2(tile_size, tile_size)), Color(ai_suggestion_colour, 0.25), true)
+		if not cells.has(cell + Vector2i.UP):
+			lines.append_array([top_left - Vector2(half_width, 0), top_right + Vector2(half_width, 0)])
+		if not cells.has(cell + Vector2i.DOWN):
+			lines.append_array([bottom_left - Vector2(half_width, 0), bottom_right + Vector2(half_width, 0)])
+		if not cells.has(cell + Vector2i.LEFT):
+			lines.append_array([top_left - Vector2(0, half_width), bottom_left + Vector2(0, half_width)])
+		if not cells.has(cell + Vector2i.RIGHT):
+			lines.append_array([top_right - Vector2(0, half_width), bottom_right + Vector2(0, half_width)])
+		if not lines.is_empty():
+			selecting_box.draw_multiline(lines, ai_suggestion_colour, width)
 
 func _on_start_button_pressed() -> void:
 	start_popup.hide()
@@ -443,8 +488,7 @@ func _on_study_timer_timeout() -> void:
 	timer_seconds += 1
 
 func _on_receive_suggestion(tile: StringName, coords: Vector2i):
-	if place_object(tile, coords):
-		Game.last_suggestion.append({"name": tile, "coords": coords, "object_index": last_object_index})
+	pending_suggestions.append({"name": tile, "coords": coords})
 
 func _on_receive_removal(tile: StringName, coords: Vector2i):
 	delete_object(objects_list.find_custom(func(object): return not object.is_empty() and object.name == tile and object.coords == coords))
@@ -453,8 +497,18 @@ func _on_receive_camera(x: int):
 	camera.position.x = x * tile_size
 
 func _on_player_turn():
-	study_add("Player Turn")
 	thinking_panel.hide()
+	var view_width: float = get_viewport().get_visible_rect().size.x / scale.x
+	for suggest in pending_suggestions:
+		camera.position.x = suggest.coords.x * tile_size - view_width / 2  # _process clamps it
+		if place_object(suggest.name, suggest.coords):
+			Game.last_suggestion.append({"name": suggest.name, "coords": suggest.coords, "object_index": last_object_index})
+			selecting_box.queue_redraw()
+		await get_tree().create_timer(ai_delay).timeout
+	pending_suggestions.clear()
+	thinking = false
+	study_add("Player Turn")
+	selecting_box.queue_redraw()
 
 func clear_selections() -> void:
 	selections = []
@@ -554,6 +608,7 @@ func place_object(tile: StringName, pos: Vector2i, fg = null, user: bool = false
 		error_highlight.play("RESET")
 	print("Placed %s at %d,%d" % [tile, pos.x, pos.y])
 	study_add("Added %s at %d, %d" % [tile, pos.x, grid_size.y - 1 - pos.y])
+	selecting_box.queue_redraw()
 	return true
 
 # We don't need to -1 to our coords because the boundaries technically start at -1!
@@ -589,6 +644,7 @@ func delete_object(object_index: int) -> void:
 	print("Deleted %s at %d,%d" % [deleted_object.name, deleted_object.coords.x, deleted_object.coords.y])
 	study_add("Remove %s at %d, %d" % [deleted_object.name, deleted_object.coords.x, grid_size.y - 1 - deleted_object.coords.y])
 	deleted_objects.append(object_index)
+	selecting_box.queue_redraw()
 	
 func clear() -> void:
 	for object: int in objects_list.size():

@@ -149,6 +149,8 @@ size = Vector2i(1920, 719)
 render_target_update_mode = 4
 
 [node name="TileMap" parent="UserInterface/Game/Tiles/TileViewport" unique_id=371769574 node_paths=PackedStringArray("name_popup", "file_name", "save_file", "load_file", "start_popup", "timer", "thinking_panel") instance=ExtResource("3_o8ses")]
+ai_suggestion_colour = Color(0, 0.7529412, 0.8901961, 1)
+ai_delay = 0.1
 name_popup = NodePath("../../../../../EndPrompt")
 file_name = NodePath("../../../../../EndPrompt/PromptMargins/Prompt/FileName")
 save_file = NodePath("../../../../../SaveFile")
