@@ -1,8 +1,6 @@
 #!/usr/bin/env python
 # scp ./testserver.py eilab@morrible.cc.gt.atl.ga.us:./Desktop/UserStudyResults/testserver.py
 
-#TODO: GPU errors for some reason, not on RL
-
 # ————— IMPORTS ————— #
 #region Imports
 from dataclasses import dataclass, field
@@ -14,15 +12,17 @@ import tensorflow as tf
 import random
 from tensorflow.keras import layers, models, optimizers
 
-tf.config.set_visible_devices([], 'GPU')
-#for gpu in tf.config.list_physical_devices('GPU'):
-#	tf.config.set_logical_device_configuration(gpu, [tf.config.LogicalDeviceConfiguration(memory_limit=16000)])  # Leave some memory for Godot
+#tf.config.set_visible_devices([], 'GPU')
+for gpu in tf.config.list_physical_devices('GPU'):
+	tf.config.set_logical_device_configuration(gpu, [tf.config.LogicalDeviceConfiguration(memory_limit=16000)])  # Leave some memory for Godot
 
 # Personal File Imports
 from MegaObjects_BC import MegaObjectConfig, MegaObject_sync_slots, MegaObject_seed
 from tile_config import allNames, actions
 #endregion
 # ————— END IMPORTS ————— #
+
+MASK_UNDERGROUND_BRICKS = True # Whether to forbid the model from placing the top row of bricks found in underground levels
 
 # ————— CONFIG ————— #
 #region Config
@@ -320,6 +320,14 @@ def server_get_action_mask(fg_grid, bg_grid, object_sizes, object_layers, seen_t
 			for x in range(map_width):
 				for y in range(map_height):
 					mask[x][y][MegaObjectConfig.SLOT_START + s] = server_check_megaobject_placement(sel, (x + start_x, y), fg_grid, bg_grid, object_sizes, seen_tiles, world) is not None
+	# Don't suggest the underground brick ceiling unless the user has put bricks in that row themselves
+	if MASK_UNDERGROUND_BRICKS:
+		ceiling_y = map_height - 2 # Second from the top is how it gets placed in underground levels
+		user_made_ceiling = world is not None and any(name == "Block" and y == ceiling_y for name, layer, x, y in world)
+		if not user_made_ceiling:
+			mask[:, ceiling_y, actions.index("Block")] = False
+	return mask
+	
 	return mask
 # endregion
 
@@ -376,10 +384,9 @@ def server_build_model(learning_rate=0.001, conv_filters=(96,) * 8, kernel_sizes
 def server_create_model(force_retrain: bool = False):
 	if force_retrain:
 		print("[Server] Force retrain is set to true. if this is an accident change it in main()")
-	with tf.device("/CPU:0"):
-		model = server_build_model()
-		# Adam's state from pretraining
-		model.optimizer.build(model.trainable_variables)
+	model = server_build_model()
+	# Adam's state from pretraining
+	model.optimizer.build(model.trainable_variables)
 	try:
 		# try to load the model if we have one
 		if MODEL_PATH.exists() and (not force_retrain):
@@ -576,7 +583,7 @@ def server_get_suggestions(model, state: ServerState):
 	
 	while picks < state.picks and allowed.any():
 		window = server_add_history(currMap, state.history, state.thisStartX)
-		scores = model.predict(np.array([window]), verbose=0)[0].reshape(map_length, map_height, MegaObjectConfig.NUM_ACTIONS)
+		scores = model(np.array([window]), training=False).numpy()[0].reshape(map_length, map_height, MegaObjectConfig.NUM_ACTIONS)
 		scores[~allowed] = -np.inf # action mask
 		x, y, z = map(int, np.unravel_index(np.argmax(scores), scores.shape))
 		probs = np.exp(scores - scores.max()) # disallowed spots become 0
@@ -652,6 +659,7 @@ def server_get_suggestions(model, state: ServerState):
 	return server_suggestions
 
 def main():
+	tf.config.set_visible_devices([], 'GPU') # For some reason running the server is faster on CPU even though pretraining is way faster on GPU
 	config = ServerConfig()
 	listener = server_create_socket(config)
 	model = server_create_model()

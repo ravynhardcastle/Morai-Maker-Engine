@@ -22,6 +22,8 @@ from tile_config import allNames, actions
 #endregion
 # ————— END IMPORTS ————— #
 
+MASK_UNDERGROUND_BRICKS = True # Whether to forbid the model from placing the top row of bricks found in underground levels
+
 # ————— CONFIG ————— #
 #region Config
 # Core Config
@@ -312,6 +314,12 @@ def server_get_action_mask(fg_grid, bg_grid, object_sizes, object_layers, seen_t
 			for x in range(map_width):
 				for y in range(map_height):
 					mask[x][y][MegaObjectConfig.SLOT_START + s] = server_check_megaobject_placement(sel, (x + start_x, y), fg_grid, bg_grid, object_sizes, seen_tiles, world) is not None
+	# Don't suggest the underground brick ceiling unless the user has put bricks in that row themselves
+	if MASK_UNDERGROUND_BRICKS:
+		ceiling_y = map_height - 2 # Second from the top is how it gets placed in underground levels
+		user_made_ceiling = world is not None and any(name == "Block" and y == ceiling_y for name, layer, x, y in world)
+		if not user_made_ceiling:
+			mask[:, ceiling_y, actions.index("Block")] = False
 	return mask
 # endregion
 
@@ -408,7 +416,7 @@ def server_pick_megaobject(state, predY):
 
 
 # region Model Creation & Server Setup
-def server_build_model(learning_rate=0.005, conv_filters=(8, 16, 32), kernel_sizes=(5, 3, 3), activation=lambda x: tf.keras.activations.leaky_relu(x, negative_slope=0.1),n_actions=None):
+def server_build_model(learning_rate=0.004, conv_filters=(8, 16, 32), kernel_sizes=(4, 3, 3), activation=lambda x: tf.keras.activations.leaky_relu(x, negative_slope=0.1),n_actions=None):
 	if n_actions is None:
 		n_actions = len(actions)
 	network_inputs = layers.Input(shape=(40, 15, len(allNames)))
