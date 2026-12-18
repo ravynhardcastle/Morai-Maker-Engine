@@ -577,25 +577,25 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 			state.world = {(o["name"], o["layer"].lower(), o["coords"][0], o["coords"][1])for o in objects_data if o.get("name") and "layer" in o and "coords" in o}
 			state.MegaObjects_presence = MegaObject_get_presence(state.MegaObjects_slots, state.world, state.thisStartX)
 			# ————— Retrain ————— #
-			if state.prevMap is not None and state.prevAction is not None and abs(state.thisStartX - state.prevStartX) < 30: #TODO: replace 30 with a threshold percentage!
+			present = {(o["name"], o["coords"][0], o["coords"][1]) for o in objects_data if o.get("name") and "coords" in o}
+			if state.prevMap is not None and state.prevAction is not None:
 				anyChange = False
 				differenceX = state.thisStartX - state.prevStartX
-				for x in range(0, map_length):
-					if x + differenceX < map_length and x + differenceX >= 0:
-						for y in range(0, map_height):
-							for z in range(0, MegaObjectConfig.PLACEHOLDER_INDEX):
-								if state.prevAction[x + differenceX][y][z] > 0:
-									if state.currMap[x][y][z] > 0:
-										anyChange = True
-										state.prevAction[x + differenceX][y][z] += 0.1
-									else:
-										anyChange = True
-										state.prevAction[x + differenceX][y][z] -= 0.1
-
-										print("REMOVED: " + str([actions[z], x + state.thisStartX, y]))
-								elif state.currMap[x][y][z] > 0:
-									anyChange = True
-									state.prevAction[x + differenceX][y][z] += 0.1
+				for x in range(0, map_length): # x in last turn's window
+					abs_x = x + state.prevStartX
+					for y in range(0, map_height):
+						for z in range(0, MegaObjectConfig.PLACEHOLDER_INDEX):
+							here = (actions[z], abs_x, y) in present
+							if state.prevAction[x][y][z] > 0:
+								anyChange = True
+								if here:
+									state.prevAction[x][y][z] += 0.1
+								else:
+									state.prevAction[x][y][z] -= 0.1
+									print("REMOVED: " + str([actions[z], abs_x, y]))
+							elif here:
+								anyChange = True
+								state.prevAction[x][y][z] += 0.1
 				# —————— MEGA OBJECT SECTION ——————
 				for s in range(MegaObjectConfig.NUM_SLOTS):
 					if state.MegaObjects_slots[s] is None:
@@ -620,7 +620,6 @@ def attempt_server_receive(conn, model, state: ServerState, reply: bool = True) 
 				# ————————————————————————————————————
 				# LEARN
 				if anyChange:
-					state.minimumInteractionConfidence += state.confidenceDelta
 					print("RETRAIN")
 					model.fit(np.array([state.prevMap]),
 							  np.array([state.prevAction]),
